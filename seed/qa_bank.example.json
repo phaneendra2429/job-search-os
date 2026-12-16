@@ -1,0 +1,17 @@
+[
+  {
+    "question_raw": "Are you legally authorized to work in the United States?",
+    "answer_text": "Yes",
+    "status": "verified"
+  },
+  {
+    "question_raw": "Will you now or in the future require sponsorship for employment visa status?",
+    "answer_text": "No",
+    "status": "verified"
+  },
+  {
+    "question_raw": "What is your preferred work arrangement?",
+    "answer_text": "Remote or Hybrid",
+    "status": "verified"
+  }
+]

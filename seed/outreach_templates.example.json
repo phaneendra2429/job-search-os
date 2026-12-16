@@ -1,0 +1,17 @@
+[
+  {
+    "name": "Hiring Manager — Initial LinkedIn Connection",
+    "channel": "linkedin",
+    "role_category": "hiring_manager",
+    "sequence_step": 1,
+    "body": "Hi {{first_name}}, I saw the {{job_title}} opening at {{company}} and just applied. My background in {{top_skill}} aligns closely with what your team is building—would love to connect!"
+  },
+  {
+    "name": "Recruiter — Follow-up Email",
+    "channel": "email",
+    "role_category": "recruiter",
+    "sequence_step": 1,
+    "subject": "Application for {{job_title}} — {{my_name}}",
+    "body": "Hi {{first_name}},\n\nI recently submitted my application for the {{job_title}} role at {{company}}. With my experience in {{top_skill}}, I believe I can contribute right away.\n\nWould you have 10 minutes this week to connect?\n\nBest,\n{{my_name}}"
+  }
+]

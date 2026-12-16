@@ -1,0 +1,315 @@
+export const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+export interface DashboardOverview {
+  total_jobs: number;
+  qualified_jobs: number;
+  active_applications: number;
+  awaiting_approval: number;
+  pending_questions: number;
+  discovered_contacts: number;
+  replied_contacts: number;
+  recruiter_replies_count: number;
+  assessments_count: number;
+  interviews_count: number;
+  pending_tasks: number;
+  running_tasks: number;
+  failed_tasks: number;
+}
+
+export interface ApplicationEventItem {
+  id: string;
+  application_id: string | null;
+  event_type: string;
+  summary: string;
+  email_thread_id: string | null;
+  occurred_at: string;
+}
+
+export interface JobEvaluation {
+  summary?: string;
+  strengths?: string[];
+  gaps?: string[];
+  keywords_matched?: string[];
+  provider_model?: string | null;
+}
+
+export interface JobItem {
+  id: string;
+  company_id: string | null;
+  company_name: string | null;
+  raw_url: string;
+  canonical_url: string;
+  source_portal: string | null;
+  title: string | null;
+  location: string | null;
+  salary_range: string | null;
+  jd_text: string | null;
+  status: string;
+  match_score: number | null;
+  evaluation_json: JobEvaluation;
+  created_at: string;
+}
+
+export interface JobListParams {
+  status?: string;
+  source_portal?: string;
+  min_score?: number;
+  search?: string;
+  sort_by?: "created_at" | "match_score";
+}
+
+export interface JobImportResult {
+  submitted_count: number;
+  imported_count: number;
+  duplicate_count: number;
+  invalid_count: number;
+  imported_jobs: JobItem[];
+  duplicate_urls: string[];
+}
+
+export interface DocumentItem {
+  id: string;
+  application_id: string | null;
+  doc_type: string;
+  file_format: string;
+  storage_path: string;
+  page_count: number | null;
+  validation_passed: boolean;
+  validation_report: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ApplicationItem {
+  id: string;
+  job_id: string;
+  job_title: string | null;
+  company_name: string | null;
+  canonical_url: string | null;
+  status: string;
+  approval_granted: boolean;
+  notes: string | null;
+  form_snapshot: Record<string, unknown>;
+  resume_doc_id: string | null;
+  cover_letter_doc_id: string | null;
+  documents: DocumentItem[];
+  pending_questions_count: number;
+  submitted_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OutreachMessageItem {
+  id: string;
+  contact_id: string;
+  channel: string;
+  direction: string;
+  sequence_step: number;
+  subject: string | null;
+  body: string;
+  status: string;
+  scheduled_for: string | null;
+  sent_at: string | null;
+  created_at: string;
+}
+
+export interface ContactItem {
+  id: string;
+  company_id: string | null;
+  job_id: string | null;
+  company_name: string | null;
+  full_name: string;
+  role_category: string;
+  title: string | null;
+  linkedin_url: string | null;
+  email: string | null;
+  outreach_status: string;
+  messages: OutreachMessageItem[];
+  created_at: string;
+}
+
+export interface OutreachLimits {
+  linkedin_daily_connection_cap: number;
+  linkedin_daily_message_cap: number;
+  email_daily_send_cap: number;
+  work_hours_start: string;
+  work_hours_end: string;
+  outreach_paused: boolean;
+  linkedin_connections_sent_today?: number;
+  linkedin_messages_sent_today?: number;
+  emails_sent_today?: number;
+  can_send_linkedin_connection?: boolean;
+  can_send_linkedin_message?: boolean;
+  can_send_email?: boolean;
+}
+
+export interface ProfileEntry {
+  id: string;
+  section: string;
+  title: string;
+  content_json: Record<string, unknown>;
+  verified: boolean;
+  updated_at: string;
+}
+
+export interface QAEntry {
+  id: string;
+  question_normalized: string;
+  question_raw: string;
+  answer_text: string | null;
+  status: string;
+  updated_at: string;
+}
+
+export interface AgentTask {
+  id: string;
+  skill_name: string;
+  task_type: string;
+  status: string;
+  priority: number;
+  payload: Record<string, unknown>;
+  result: Record<string, unknown> | null;
+  error_message: string | null;
+  claimed_by: string | null;
+  attempts: number;
+  max_attempts: number;
+  created_at: string;
+  updated_at: string;
+}
+
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers || {}),
+    },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `API error ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  health: () => apiFetch<{ status: string; database: string; version: string }>("/health"),
+  overview: () => apiFetch<DashboardOverview>("/api/dashboard/overview"),
+  listJobs: (params?: JobListParams) => {
+    const query = new URLSearchParams();
+    if (params?.status) query.set("status", params.status);
+    if (params?.source_portal) query.set("source_portal", params.source_portal);
+    if (params?.min_score !== undefined) query.set("min_score", String(params.min_score));
+    if (params?.search) query.set("search", params.search);
+    if (params?.sort_by) query.set("sort_by", params.sort_by);
+    const qs = query.toString();
+    return apiFetch<JobItem[]>(`/api/jobs${qs ? `?${qs}` : ""}`);
+  },
+  updateJobStatus: (job_id: string, status: string) =>
+    apiFetch<JobItem>(`/api/jobs/${job_id}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }),
+  importJobs: (urls: string[], source_portal?: string) =>
+    apiFetch<JobImportResult>("/api/jobs/import", {
+      method: "POST",
+      body: JSON.stringify({ urls, source_portal }),
+    }),
+  selectBatch: (job_ids: string[]) =>
+    apiFetch<{ queued_applications: number }>("/api/jobs/select-batch", {
+      method: "POST",
+      body: JSON.stringify({ job_ids }),
+    }),
+  listApplications: (status?: string) =>
+    apiFetch<ApplicationItem[]>(`/api/applications${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  approveApplication: (id: string) =>
+    apiFetch<ApplicationItem>(`/api/applications/${id}/approve`, { method: "POST" }),
+  documentDownloadUrl: (docId: string) => `${API_BASE_URL}/api/documents/${docId}/download`,
+  listContacts: (role_category?: string) =>
+    apiFetch<ContactItem[]>(
+      `/api/outreach/contacts${role_category ? `?role_category=${encodeURIComponent(role_category)}` : ""}`
+    ),
+  triggerContactDiscovery: (company_name: string, job_id?: string) =>
+    apiFetch<{ task_id: string; status: string }>("/api/outreach/contacts/discover", {
+      method: "POST",
+      body: JSON.stringify({ company_name, job_id }),
+    }),
+  createOutreachMessage: (payload: {
+    contact_id: string;
+    channel: "linkedin" | "email";
+    sequence_step: number;
+    subject?: string;
+    body: string;
+    auto_approve?: boolean;
+  }) =>
+    apiFetch<OutreachMessageItem>("/api/outreach/messages", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  approveOutreachMessage: (message_id: string) =>
+    apiFetch<OutreachMessageItem>(`/api/outreach/messages/${message_id}/approve`, {
+      method: "POST",
+    }),
+  getOutreachLimits: () => apiFetch<OutreachLimits>("/api/outreach/limits"),
+  updateOutreachLimits: (limits: OutreachLimits) =>
+    apiFetch<OutreachLimits>("/api/outreach/limits", {
+      method: "PUT",
+      body: JSON.stringify(limits),
+    }),
+  listProfile: () => apiFetch<ProfileEntry[]>("/api/knowledge-base/profile"),
+  createProfileEntry: (entry: {
+    section: string;
+    title: string;
+    content_json: Record<string, unknown>;
+    verified: boolean;
+  }) =>
+    apiFetch<ProfileEntry>("/api/knowledge-base/profile", {
+      method: "POST",
+      body: JSON.stringify(entry),
+    }),
+  updateProfileEntry: (
+    id: string,
+    entry: {
+      section?: string;
+      title?: string;
+      content_json?: Record<string, unknown>;
+      verified?: boolean;
+    }
+  ) =>
+    apiFetch<ProfileEntry>(`/api/knowledge-base/profile/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(entry),
+    }),
+  deleteProfileEntry: (id: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/knowledge-base/profile/${id}`, {
+      method: "DELETE",
+    }),
+  listQA: () => apiFetch<QAEntry[]>("/api/knowledge-base/qa"),
+  createQA: (question_raw: string, answer_text: string) =>
+    apiFetch<QAEntry>("/api/knowledge-base/qa", {
+      method: "POST",
+      body: JSON.stringify({ question_raw, answer_text, status: "verified" }),
+    }),
+  approveQA: (id: string, answer_text: string) =>
+    apiFetch<QAEntry>(`/api/knowledge-base/qa/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ answer_text, status: "verified" }),
+    }),
+  listTasks: (status?: string) =>
+    apiFetch<AgentTask[]>(`/api/tasks${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  retryTask: (id: string) =>
+    apiFetch<AgentTask>(`/api/tasks/${id}/retry`, { method: "POST" }),
+  reclaimExpiredTasks: () =>
+    apiFetch<{ reclaimed: number }>("/api/tasks/reclaim-expired", { method: "POST" }),
+  retryAllFailedTasks: () =>
+    apiFetch<{ retried: number }>("/api/tasks/retry-all-failed", { method: "POST" }),
+  listInboxEvents: (event_type?: string) =>
+    apiFetch<ApplicationEventItem[]>(
+      `/api/inbox/events${event_type ? `?event_type=${encodeURIComponent(event_type)}` : ""}`
+    ),
+  triggerInboxSync: () =>
+    apiFetch<{ task_id: string; status: string }>("/api/inbox/sync/trigger", {
+      method: "POST",
+    }),
+};

@@ -1,0 +1,423 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import and_, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.models.entities import Company, Contact, Job, OutreachMessage, SystemSetting
+from app.schemas.dto import (
+    ContactDetailRead,
+    ContactDiscoverySubmit,
+    ContactDiscoveryTrigger,
+    ContactRead,
+    ContactReplyRequest,
+    OutreachLimitsUpdate,
+    OutreachMessageCreate,
+    OutreachMessageRead,
+    OutreachMessageSentRequest,
+)
+from app.services.task_queue import complete_task, enqueue_task
+
+router = APIRouter(prefix="/api/outreach", tags=["outreach"])
+
+
+def _utc_day_start() -> datetime:
+    now = datetime.now(timezone.utc)
+    return now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+async def _get_limits_dict(db: AsyncSession) -> dict[str, Any]:
+    setting = await db.get(SystemSetting, "outreach_limits")
+    if setting is None:
+        return {
+            "linkedin_daily_connection_cap": 12,
+            "linkedin_daily_message_cap": 25,
+            "email_daily_send_cap": 20,
+            "work_hours_start": "09:00",
+            "work_hours_end": "18:00",
+            "outreach_paused": False,
+        }
+    return dict(setting.value)
+
+
+async def _today_usage(db: AsyncSession) -> dict[str, int]:
+    day_start = _utc_day_start()
+    li_connects = (
+        await db.scalar(
+            select(func.count(OutreachMessage.id)).where(
+                and_(
+                    OutreachMessage.channel == "linkedin",
+                    OutreachMessage.direction == "outbound",
+                    OutreachMessage.sequence_step == 1,
+                    OutreachMessage.status == "sent",
+                    OutreachMessage.sent_at >= day_start,
+                )
+            )
+        )
+        or 0
+    )
+    li_messages = (
+        await db.scalar(
+            select(func.count(OutreachMessage.id)).where(
+                and_(
+                    OutreachMessage.channel == "linkedin",
+                    OutreachMessage.direction == "outbound",
+                    OutreachMessage.sequence_step > 1,
+                    OutreachMessage.status == "sent",
+                    OutreachMessage.sent_at >= day_start,
+                )
+            )
+        )
+        or 0
+    )
+    emails_sent = (
+        await db.scalar(
+            select(func.count(OutreachMessage.id)).where(
+                and_(
+                    OutreachMessage.channel == "email",
+                    OutreachMessage.direction == "outbound",
+                    OutreachMessage.status == "sent",
+                    OutreachMessage.sent_at >= day_start,
+                )
+            )
+        )
+        or 0
+    )
+    return {
+        "linkedin_connections_sent_today": li_connects,
+        "linkedin_messages_sent_today": li_messages,
+        "emails_sent_today": emails_sent,
+    }
+
+
+@router.get("/contacts", response_model=list[ContactDetailRead])
+async def list_contacts(
+    role_category: str | None = Query(default=None),
+    outreach_status: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> list[ContactDetailRead]:
+    stmt = select(Contact).order_by(Contact.updated_at.desc())
+    if role_category:
+        stmt = stmt.where(Contact.role_category == role_category)
+    if outreach_status:
+        stmt = stmt.where(Contact.outreach_status == outreach_status)
+    contacts = (await db.execute(stmt)).scalars().all()
+
+    results: list[ContactDetailRead] = []
+    for c in contacts:
+        company = await db.get(Company, c.company_id) if c.company_id else None
+        msgs = (
+            await db.execute(
+                select(OutreachMessage)
+                .where(OutreachMessage.contact_id == c.id)
+                .order_by(OutreachMessage.created_at.asc())
+            )
+        ).scalars().all()
+        results.append(
+            ContactDetailRead(
+                id=c.id,
+                company_id=c.company_id,
+                job_id=c.job_id,
+                full_name=c.full_name,
+                role_category=c.role_category,
+                title=c.title,
+                linkedin_url=c.linkedin_url,
+                email=c.email,
+                outreach_status=c.outreach_status,
+                created_at=c.created_at,
+                company_name=company.name if company else None,
+                messages=[OutreachMessageRead.model_validate(m) for m in msgs],
+            )
+        )
+    return results
+
+
+@router.post("/contacts/discover")
+async def trigger_contact_discovery(
+    payload: ContactDiscoveryTrigger,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Queue a discover_contacts task for OpenBot for a target job or company."""
+    company_name = payload.company_name
+    company_id: str | None = None
+    if payload.job_id:
+        job = await db.get(Job, payload.job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        company_name = company_name or job.company_name
+        company_id = str(job.company_id) if job.company_id else None
+
+    task = await enqueue_task(
+        db,
+        skill_name="contact-discovery",
+        task_type="discover_contacts",
+        payload={
+            "job_id": str(payload.job_id) if payload.job_id else None,
+            "company_id": company_id,
+            "company_name": company_name,
+        },
+        priority=45,
+    )
+    await db.commit()
+    return {"task_id": str(task.id), "status": "queued"}
+
+
+@router.post("/contacts/batch", response_model=list[ContactRead])
+async def save_discovered_contacts(
+    payload: ContactDiscoverySubmit,
+    db: AsyncSession = Depends(get_db),
+) -> list[ContactRead]:
+    """Save contacts discovered by OpenBot across Hiring Managers, Recruiters/TA, and Employees."""
+    company_id = payload.company_id
+    if payload.job_id and company_id is None:
+        job = await db.get(Job, payload.job_id)
+        if job:
+            company_id = job.company_id
+
+    saved: list[Contact] = []
+    for item in payload.contacts:
+        existing: Contact | None = None
+        if item.linkedin_url:
+            existing = await db.scalar(
+                select(Contact).where(Contact.linkedin_url == item.linkedin_url.strip())
+            )
+        if existing is None:
+            contact = Contact(
+                company_id=company_id,
+                job_id=payload.job_id,
+                full_name=item.full_name.strip(),
+                role_category=item.role_category,
+                title=item.title.strip() if item.title else None,
+                linkedin_url=item.linkedin_url.strip() if item.linkedin_url else None,
+                email=item.email.strip().lower() if item.email else None,
+                outreach_status="discovered",
+            )
+            db.add(contact)
+            await db.flush()
+            saved.append(contact)
+        else:
+            if item.email and not existing.email:
+                existing.email = item.email.strip().lower()
+            if item.title and not existing.title:
+                existing.title = item.title.strip()
+            saved.append(existing)
+
+    if payload.task_id:
+        await complete_task(
+            db,
+            task_id=payload.task_id,
+            result_payload={"contacts_saved": len(saved)},
+        )
+    else:
+        await db.commit()
+
+    for c in saved:
+        await db.refresh(c)
+    return [ContactRead.model_validate(c) for c in saved]
+
+
+@router.post("/messages", response_model=OutreachMessageRead)
+async def create_outreach_message(
+    payload: OutreachMessageCreate,
+    db: AsyncSession = Depends(get_db),
+) -> OutreachMessageRead:
+    """Create a drafted or approved outbound LinkedIn/Email message."""
+    contact = await db.get(Contact, payload.contact_id)
+    if contact is None:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    if contact.outreach_status == "replied":
+        raise HTTPException(
+            status_code=400,
+            detail="Contact already replied; automated follow-up is blocked.",
+        )
+
+    msg = OutreachMessage(
+        contact_id=contact.id,
+        channel=payload.channel,
+        direction="outbound",
+        sequence_step=payload.sequence_step,
+        subject=payload.subject,
+        body=payload.body.strip(),
+        status="queued" if payload.auto_approve else "draft",
+    )
+    db.add(msg)
+    await db.flush()
+
+    if payload.auto_approve:
+        await _enqueue_message_task(db, contact, msg)
+
+    await db.commit()
+    await db.refresh(msg)
+    return OutreachMessageRead.model_validate(msg)
+
+
+async def _enqueue_message_task(
+    db: AsyncSession, contact: Contact, msg: OutreachMessage
+) -> None:
+    if msg.channel == "linkedin":
+        task_type = "linkedin_connect" if msg.sequence_step == 1 else "linkedin_followup"
+        skill = "linkedin-outreach"
+    else:
+        task_type = "send_outreach_email"
+        skill = "email-management"
+
+    await enqueue_task(
+        db,
+        skill_name=skill,
+        task_type=task_type,
+        payload={
+            "message_id": str(msg.id),
+            "contact_id": str(contact.id),
+            "full_name": contact.full_name,
+            "linkedin_url": contact.linkedin_url,
+            "email": contact.email,
+            "channel": msg.channel,
+            "sequence_step": msg.sequence_step,
+            "subject": msg.subject,
+            "body": msg.body,
+        },
+        priority=50,
+    )
+
+
+@router.post("/messages/{message_id}/approve", response_model=OutreachMessageRead)
+async def approve_outreach_message(
+    message_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> OutreachMessageRead:
+    """Approve a drafted LinkedIn or Email message in the Portal -> queues it for OpenBot."""
+    msg = await db.get(OutreachMessage, message_id)
+    if msg is None:
+        raise HTTPException(status_code=404, detail="Outreach message not found")
+    contact = await db.get(Contact, msg.contact_id)
+    if contact is None:
+        raise HTTPException(status_code=404, detail="Contact not found")
+
+    msg.status = "queued"
+    await _enqueue_message_task(db, contact, msg)
+    await db.commit()
+    await db.refresh(msg)
+    return OutreachMessageRead.model_validate(msg)
+
+
+@router.post("/messages/{message_id}/sent", response_model=OutreachMessageRead)
+async def mark_message_sent(
+    message_id: uuid.UUID,
+    payload: OutreachMessageSentRequest,
+    db: AsyncSession = Depends(get_db),
+) -> OutreachMessageRead:
+    """OpenBot confirms a LinkedIn or Email outreach message was sent (enforcing daily limits)."""
+    msg = await db.get(OutreachMessage, message_id)
+    if msg is None:
+        raise HTTPException(status_code=404, detail="Outreach message not found")
+
+    limits = await _get_limits_dict(db)
+    usage = await _today_usage(db)
+    if limits.get("outreach_paused"):
+        raise HTTPException(status_code=429, detail="Outreach is currently paused in Portal.")
+    if msg.channel == "linkedin" and msg.sequence_step == 1:
+        if usage["linkedin_connections_sent_today"] >= limits["linkedin_daily_connection_cap"]:
+            raise HTTPException(status_code=429, detail="Daily LinkedIn connection cap reached.")
+    elif msg.channel == "linkedin":
+        if usage["linkedin_messages_sent_today"] >= limits["linkedin_daily_message_cap"]:
+            raise HTTPException(status_code=429, detail="Daily LinkedIn message cap reached.")
+    elif msg.channel == "email":
+        if usage["emails_sent_today"] >= limits["email_daily_send_cap"]:
+            raise HTTPException(status_code=429, detail="Daily outbound email cap reached.")
+
+    now = datetime.now(timezone.utc)
+    msg.status = "sent"
+    msg.sent_at = now
+
+    contact = await db.get(Contact, msg.contact_id)
+    if contact and contact.outreach_status != "replied":
+        contact.outreach_status = (
+            "connection_sent"
+            if msg.channel == "linkedin" and msg.sequence_step == 1
+            else "messaged"
+        )
+
+    if payload.task_id:
+        await complete_task(
+            db,
+            task_id=payload.task_id,
+            result_payload={"message_id": str(msg.id), "sent_at": now.isoformat()},
+        )
+    else:
+        await db.commit()
+
+    await db.refresh(msg)
+    return OutreachMessageRead.model_validate(msg)
+
+
+@router.post("/contacts/{contact_id}/reply", response_model=OutreachMessageRead)
+async def log_contact_reply(
+    contact_id: uuid.UUID,
+    payload: ContactReplyRequest,
+    db: AsyncSession = Depends(get_db),
+) -> OutreachMessageRead:
+    """Log an inbound reply from a contact -> marks contact replied and stops automated follow-ups."""
+    contact = await db.get(Contact, contact_id)
+    if contact is None:
+        raise HTTPException(status_code=404, detail="Contact not found")
+
+    now = datetime.now(timezone.utc)
+    inbound = OutreachMessage(
+        contact_id=contact.id,
+        channel=payload.channel,
+        direction="inbound",
+        sequence_step=0,
+        subject=payload.subject,
+        body=payload.body.strip(),
+        status="replied",
+        sent_at=now,
+    )
+    db.add(inbound)
+    contact.outreach_status = "replied"
+    await db.commit()
+    await db.refresh(inbound)
+    return OutreachMessageRead.model_validate(inbound)
+
+
+@router.get("/limits")
+async def get_outreach_limits(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    limits = await _get_limits_dict(db)
+    usage = await _today_usage(db)
+    paused = bool(limits.get("outreach_paused", False))
+    return {
+        **limits,
+        **usage,
+        "can_send_linkedin_connection": (
+            not paused
+            and usage["linkedin_connections_sent_today"]
+            < limits["linkedin_daily_connection_cap"]
+        ),
+        "can_send_linkedin_message": (
+            not paused
+            and usage["linkedin_messages_sent_today"] < limits["linkedin_daily_message_cap"]
+        ),
+        "can_send_email": (
+            not paused and usage["emails_sent_today"] < limits["email_daily_send_cap"]
+        ),
+    }
+
+
+@router.put("/limits")
+async def update_outreach_limits(
+    payload: OutreachLimitsUpdate,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    setting = await db.get(SystemSetting, "outreach_limits")
+    data = payload.model_dump()
+    if setting is None:
+        setting = SystemSetting(key="outreach_limits", value=data)
+        db.add(setting)
+    else:
+        setting.value = data
+    await db.commit()
+    return await get_outreach_limits(db)

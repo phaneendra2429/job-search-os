@@ -1,0 +1,28 @@
+# Environment
+.env
+.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# Local user seed overrides & generated docs
+seed/profile.json
+seed/qa_bank.json
+seed/outreach_templates.json
+storage/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

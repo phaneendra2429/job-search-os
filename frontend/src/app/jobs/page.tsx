@@ -1,0 +1,473 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Briefcase,
+  CheckSquare,
+  ExternalLink,
+  Plus,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { api, JobImportResult, JobItem } from "@/lib/api";
+import { useApp } from "@/components/providers/AppProviders";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  ScoreBar,
+  Skeleton,
+} from "@/components/ui/primitives";
+import { Drawer } from "@/components/ui/Drawer";
+
+const STATUS_TABS = [
+  { key: "", label: "All" },
+  { key: "imported", label: "Imported" },
+  { key: "processing", label: "Evaluating" },
+  { key: "qualified", label: "Qualified" },
+  { key: "selected", label: "Selected" },
+  { key: "applied", label: "Applied" },
+  { key: "filtered_out", label: "Filtered Out" },
+];
+
+export default function JobBoardPage() {
+  const { toast } = useApp();
+  const [jobs, setJobs] = useState<JobItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  // Batch import drawer
+  const [importOpen, setImportOpen] = useState(false);
+  const [rawUrls, setRawUrls] = useState("");
+  const [sourcePortal, setSourcePortal] = useState("jobright");
+  const [importing, setImporting] = useState(false);
+  const [lastImport, setLastImport] = useState<JobImportResult | null>(null);
+
+  // Selection & Detail Drawer
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [activeJob, setActiveJob] = useState<JobItem | null>(null);
+
+  // Filters
+  const [statusFilter, setStatusFilter] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [minScore, setMinScore] = useState<string>("");
+  const [sortBy, setSortBy] = useState<"created_at" | "match_score">("created_at");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("import") === "1") setImportOpen(true);
+    }
+  }, []);
+
+  const loadJobs = useCallback(async () => {
+    try {
+      const data = await api.listJobs({
+        status: statusFilter || undefined,
+        search: searchQuery.trim() || undefined,
+        min_score: minScore ? Number(minScore) : undefined,
+        sort_by: sortBy,
+      });
+      setJobs(data);
+      setActiveJob((prev) => (prev ? data.find((j) => j.id === prev.id) || prev : null));
+    } catch {
+      // handled silently
+    } finally {
+      setLoading(false);
+    }
+  }, [statusFilter, searchQuery, minScore, sortBy]);
+
+  useEffect(() => {
+    loadJobs();
+  }, [loadJobs]);
+
+  const handleImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const urls = rawUrls
+      .split(/\r?\n/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (!urls.length) return;
+    setImporting(true);
+    try {
+      const res = await api.importJobs(urls, sourcePortal);
+      setLastImport(res);
+      setRawUrls("");
+      toast(`Imported ${res.imported_count} new job(s)`, {
+        description: `${res.duplicate_count} duplicate(s) removed by backend.`,
+      });
+      await loadJobs();
+    } catch {
+      toast("Failed to import URLs", { type: "error" });
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAllQualified = () => {
+    const qualifiedIds = jobs.filter((j) => j.status === "qualified").map((j) => j.id);
+    if (!qualifiedIds.length) {
+      toast("No qualified jobs visible", { type: "info" });
+      return;
+    }
+    setSelectedIds(new Set(qualifiedIds));
+    toast(`Selected ${qualifiedIds.length} qualified job(s)`, { type: "info" });
+  };
+
+  const handleQueueBatch = async () => {
+    if (!selectedIds.size) return;
+    const res = await api.selectBatch(Array.from(selectedIds));
+    toast(`Queued ${res.queued_applications} application(s)`, {
+      description: "OpenBot Resume Building tasks have been added to the queue.",
+    });
+    setSelectedIds(new Set());
+    await loadJobs();
+  };
+
+  const handleOverrideStatus = async (jobId: string, nextStatus: string) => {
+    const updated = await api.updateJobStatus(jobId, nextStatus);
+    setActiveJob(updated);
+    toast(`Job marked as ${nextStatus}`, { type: "info" });
+    await loadJobs();
+  };
+
+  return (
+    <div className="space-y-5 pb-16">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-semibold tracking-tight text-foreground">Job Board</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Backend deduplicates batch URLs; OpenBot extracts JDs and evaluates profile fit.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={selectAllQualified}>
+            <CheckSquare className="h-4 w-4" />
+            Select Qualified
+          </Button>
+          <Button onClick={() => setImportOpen(true)}>
+            <Plus className="h-4 w-4" />
+            Batch Import URLs
+          </Button>
+        </div>
+      </div>
+
+      {/* Filter Toolbar */}
+      <Card className="space-y-3.5 p-4">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab.key || "all"}
+              onClick={() => setStatusFilter(tab.key)}
+              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                statusFilter === tab.key
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search role, company, location..."
+              className="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3 text-sm text-foreground focus:border-primary focus:outline-none"
+            />
+          </div>
+          <select
+            value={minScore}
+            onChange={(e) => setMinScore(e.target.value)}
+            className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none"
+          >
+            <option value="">Min Match Score: Any</option>
+            <option value="60">Score 60+</option>
+            <option value="75">Score 75+</option>
+            <option value="85">Score 85+</option>
+          </select>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as "created_at" | "match_score")}
+            className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none"
+          >
+            <option value="created_at">Sort: Newest Imported</option>
+            <option value="match_score">Sort: Highest Match Score</option>
+          </select>
+        </div>
+      </Card>
+
+      {/* Full-Width Job Table */}
+      {loading ? (
+        <Card className="space-y-3">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <Skeleton key={i} className="h-12 w-full" />
+          ))}
+        </Card>
+      ) : jobs.length === 0 ? (
+        <EmptyState
+          icon={<Briefcase className="h-5 w-5" />}
+          title="No jobs match your filters"
+          description="Paste a batch of up to 50 job URLs from Jobright, BuiltIn, or startup portals to start OpenBot evaluation."
+          action={
+            <Button size="sm" onClick={() => setImportOpen(true)}>
+              <Plus className="h-4 w-4" />
+              Import Batch URLs
+            </Button>
+          }
+        />
+      ) : (
+        <Card className="overflow-x-auto p-0">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-border bg-muted/40 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              <tr>
+                <th className="w-10 px-4 py-3">Sel</th>
+                <th className="px-4 py-3">Role &amp; Company</th>
+                <th className="px-4 py-3">Portal</th>
+                <th className="px-4 py-3">AI Score</th>
+                <th className="px-4 py-3">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {jobs.map((job) => (
+                <tr
+                  key={job.id}
+                  onClick={() => setActiveJob(job)}
+                  className="cursor-pointer transition-colors hover:bg-muted/40"
+                >
+                  <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(job.id)}
+                      onChange={() => toggleSelect(job.id)}
+                      className="h-4 w-4 cursor-pointer accent-primary"
+                    />
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="font-medium text-foreground">
+                      {job.title || "Pending JD Extraction"}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <span>{job.company_name || "Awaiting OpenBot"}</span>
+                      {job.location && <span>· {job.location}</span>}
+                      {job.salary_range && (
+                        <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                          · {job.salary_range}
+                        </span>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <Badge>{job.source_portal || "manual"}</Badge>
+                  </td>
+                  <td className="px-4 py-3">
+                    <ScoreBar score={job.match_score} />
+                  </td>
+                  <td className="px-4 py-3">
+                    <Badge
+                      variant={
+                        job.status === "qualified" ||
+                        job.status === "selected" ||
+                        job.status === "applied"
+                          ? "success"
+                          : job.status === "filtered_out"
+                          ? "warning"
+                          : "info"
+                      }
+                    >
+                      {job.status}
+                    </Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
+      {/* Sticky Bulk Action Bar */}
+      {selectedIds.size > 0 && (
+        <div className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-primary/40 bg-card px-5 py-3 shadow-2xl">
+          <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
+            {selectedIds.size} selected
+          </span>
+          <Button size="sm" onClick={handleQueueBatch}>
+            Queue for OpenBot Applications
+          </Button>
+          <button
+            onClick={() => setSelectedIds(new Set())}
+            aria-label="Clear selection"
+            className="cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Batch Import Slide-Over Drawer */}
+      <Drawer
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="Batch Import Job URLs"
+        subtitle="Tracking params (utm_*, ref, gh_src) are stripped and duplicate links are removed automatically."
+      >
+        <form onSubmit={handleImport} className="space-y-4">
+          <label className="block space-y-1.5 text-xs font-medium text-muted-foreground">
+            <span>Source Portal Tag</span>
+            <select
+              value={sourcePortal}
+              onChange={(e) => setSourcePortal(e.target.value)}
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+            >
+              <option value="jobright">Jobright / Jobwrite</option>
+              <option value="builtin">BuiltIn</option>
+              <option value="startups">Startups &amp; Others</option>
+              <option value="linkedin">LinkedIn</option>
+            </select>
+          </label>
+          <label className="block space-y-1.5 text-xs font-medium text-muted-foreground">
+            <span>Job Posting URLs (one per line, up to 50)</span>
+            <textarea
+              rows={10}
+              value={rawUrls}
+              onChange={(e) => setRawUrls(e.target.value)}
+              placeholder={"https://boards.greenhouse.io/company/jobs/12345\nhttps://builtin.com/job/..."}
+              className="w-full rounded-lg border border-border bg-background p-3 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
+            />
+          </label>
+          <Button type="submit" disabled={importing} className="w-full">
+            {importing ? "Deduplicating & Queueing..." : "Import & Queue for OpenBot"}
+          </Button>
+        </form>
+
+        {lastImport && (
+          <div className="mt-5 space-y-2 rounded-xl border border-border bg-muted/40 p-4 text-xs">
+            <p className="font-semibold text-foreground">Last Import Result</p>
+            <div className="flex flex-wrap gap-2">
+              <Badge variant="success">Imported: {lastImport.imported_count}</Badge>
+              <Badge variant="warning">Duplicates Removed: {lastImport.duplicate_count}</Badge>
+              <Badge>Invalid: {lastImport.invalid_count}</Badge>
+            </div>
+          </div>
+        )}
+      </Drawer>
+
+      {/* Job Detail & AI Evaluation Drawer */}
+      <Drawer
+        open={Boolean(activeJob)}
+        onClose={() => setActiveJob(null)}
+        title={activeJob?.title || "Pending JD Extraction"}
+        subtitle={`${activeJob?.company_name || "Unknown Company"}${activeJob?.location ? ` · ${activeJob.location}` : ""}`}
+        footer={
+          activeJob && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <a
+                href={activeJob.canonical_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+              >
+                Open Posting <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => handleOverrideStatus(activeJob.id, "filtered_out")}
+                >
+                  Filter Out
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => handleOverrideStatus(activeJob.id, "qualified")}
+                >
+                  Mark Qualified
+                </Button>
+              </div>
+            </div>
+          )
+        }
+      >
+        {activeJob && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="info">{activeJob.status}</Badge>
+              <Badge>{activeJob.source_portal || "manual"}</Badge>
+              {activeJob.salary_range && (
+                <Badge variant="success">{activeJob.salary_range}</Badge>
+              )}
+            </div>
+
+            {activeJob.evaluation_json?.summary ? (
+              <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-foreground">
+                    <Sparkles className="h-3.5 w-3.5 text-primary" />
+                    OpenBot AI Evaluation
+                  </span>
+                  <ScoreBar score={activeJob.match_score} />
+                </div>
+                <p className="text-sm text-foreground">{activeJob.evaluation_json.summary}</p>
+                {activeJob.evaluation_json.strengths &&
+                  activeJob.evaluation_json.strengths.length > 0 && (
+                    <div>
+                      <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        Strengths
+                      </p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+                        {activeJob.evaluation_json.strengths.map((s, i) => (
+                          <li key={i}>{s}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                {activeJob.evaluation_json.gaps &&
+                  activeJob.evaluation_json.gaps.length > 0 && (
+                    <div>
+                      <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                        Gaps &amp; Risks
+                      </p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+                        {activeJob.evaluation_json.gaps.map((g, i) => (
+                          <li key={i}>{g}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Waiting for OpenBot to extract JD and run AI evaluation.
+              </p>
+            )}
+
+            {activeJob.jd_text && (
+              <div className="space-y-1.5">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Extracted Job Description
+                </h4>
+                <div className="whitespace-pre-wrap rounded-xl border border-border bg-background p-4 text-xs leading-relaxed text-muted-foreground">
+                  {activeJob.jd_text}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Drawer>
+    </div>
+  );
+}

@@ -1,0 +1,72 @@
+services:
+  jobsearch-postgres:
+    image: postgres:16-alpine
+    container_name: jobsearch-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-jobsearch}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jobsearch_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-jobsearch_os}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-jobsearch} -d ${POSTGRES_DB:-jobsearch_os}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  jobsearch-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: jobsearch-backend
+    restart: unless-stopped
+    depends_on:
+      jobsearch-postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://jobsearch:jobsearch_local_dev@jobsearch-postgres:5432/jobsearch_os}
+      STORAGE_DIR: /app/storage
+      SEED_DIR: /app/seed
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:3000,http://localhost:3000}
+      LINKEDIN_DAILY_CONNECTION_CAP: ${LINKEDIN_DAILY_CONNECTION_CAP:-12}
+      LINKEDIN_DAILY_MESSAGE_CAP: ${LINKEDIN_DAILY_MESSAGE_CAP:-25}
+      EMAIL_DAILY_SEND_CAP: ${EMAIL_DAILY_SEND_CAP:-20}
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - storage_data:/app/storage
+      - ./seed:/app/seed:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  jobsearch-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://127.0.0.1:8000}
+    container_name: jobsearch-frontend
+    restart: unless-stopped
+    depends_on:
+      jobsearch-backend:
+        condition: service_healthy
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://127.0.0.1:8000}
+      INTERNAL_API_URL: http://jobsearch-backend:8000
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  pg_data:
+  storage_data:

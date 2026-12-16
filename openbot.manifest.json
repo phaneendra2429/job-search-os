@@ -1,0 +1,75 @@
+{
+  "name": "job-search-os",
+  "version": "0.1.0",
+  "description": "Single-user, local-first Job Search OS controlled by a Next.js portal, managed by FastAPI + PostgreSQL, and executed by OpenBot.",
+  "repository": "job-search-os",
+  "runtime": {
+    "api_base_url": "http://127.0.0.1:8000",
+    "portal_url": "http://127.0.0.1:3000",
+    "health_endpoint": "http://127.0.0.1:8000/health",
+    "task_claim_endpoint": "http://127.0.0.1:8000/api/tasks/claim"
+  },
+  "prerequisites": [
+    "docker",
+    "python>=3.10"
+  ],
+  "lifecycle": {
+    "install": "python scripts/jobsearch.py install",
+    "start": "python scripts/jobsearch.py start",
+    "stop": "python scripts/jobsearch.py stop",
+    "status": "python scripts/jobsearch.py status",
+    "logs": "python scripts/jobsearch.py logs"
+  },
+  "skills": [
+    {
+      "name": "lifecycle",
+      "path": "openbot/skills/00-lifecycle/SKILL.md",
+      "task_types": []
+    },
+    {
+      "name": "job-processing",
+      "path": "openbot/skills/01-job-processing/SKILL.md",
+      "task_types": ["extract_jd"]
+    },
+    {
+      "name": "job-evaluation",
+      "path": "openbot/skills/02-job-evaluation/SKILL.md",
+      "task_types": ["evaluate_job"]
+    },
+    {
+      "name": "resume-building",
+      "path": "openbot/skills/03-resume-building/SKILL.md",
+      "task_types": ["generate_resume"]
+    },
+    {
+      "name": "cover-letter",
+      "path": "openbot/skills/04-cover-letter/SKILL.md",
+      "task_types": ["generate_cover_letter"]
+    },
+    {
+      "name": "application",
+      "path": "openbot/skills/05-application/SKILL.md",
+      "task_types": ["fill_application", "submit_application"]
+    },
+    {
+      "name": "contact-discovery",
+      "path": "openbot/skills/06-contact-discovery/SKILL.md",
+      "task_types": ["discover_contacts"]
+    },
+    {
+      "name": "linkedin-outreach",
+      "path": "openbot/skills/07-linkedin-outreach/SKILL.md",
+      "task_types": ["linkedin_connect", "linkedin_message", "linkedin_followup"]
+    },
+    {
+      "name": "email-management",
+      "path": "openbot/skills/08-email-management/SKILL.md",
+      "task_types": ["send_outreach_email", "sync_inbox"]
+    },
+    {
+      "name": "knowledge-base",
+      "path": "openbot/skills/09-knowledge-base/SKILL.md",
+      "task_types": []
+    }
+  ]
+}

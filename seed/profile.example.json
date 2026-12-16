@@ -1,0 +1,45 @@
+[
+  {
+    "section": "summary",
+    "title": "Core Profile",
+    "verified": true,
+    "content_json": {
+      "full_name": "Your Name",
+      "email": "you@example.com",
+      "phone": "+1-555-0100",
+      "location": "San Francisco, CA (Open to Remote)",
+      "linkedin_url": "https://www.linkedin.com/in/your-handle",
+      "github_url": "https://github.com/your-handle",
+      "headline": "Senior Software Engineer — Backend & AI Systems",
+      "years_experience": 5,
+      "work_authorization": "Authorized to work in the US without sponsorship"
+    }
+  },
+  {
+    "section": "experience",
+    "title": "Senior Software Engineer — Example Corp",
+    "verified": true,
+    "content_json": {
+      "company": "Example Corp",
+      "role": "Senior Software Engineer",
+      "start_date": "2023-01",
+      "end_date": "Present",
+      "location": "Remote",
+      "highlights": [
+        "Designed and operated Python/FastAPI microservices handling 50M+ monthly requests with 99.95% uptime.",
+        "Reduced PostgreSQL query latency by 62% through composite indexing and read-replica routing."
+      ],
+      "skills": ["Python", "FastAPI", "PostgreSQL", "Docker", "TypeScript", "Next.js"]
+    }
+  },
+  {
+    "section": "skills",
+    "title": "Technical Skills",
+    "verified": true,
+    "content_json": {
+      "languages": ["Python", "TypeScript", "SQL"],
+      "frameworks": ["FastAPI", "Next.js", "React", "SQLAlchemy"],
+      "infrastructure": ["Docker", "PostgreSQL", "Linux", "GitHub Actions"]
+    }
+  }
+]

@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.models.entities import Application, ApplicationEvent, Document, Job, QAEntry
+from app.schemas.dto import (
+    ApplicationDetailRead,
+    ApplicationRead,
+    ApplicationReadyForApprovalRequest,
+    ApplicationSubmittedRequest,
+    ApplicationUnknownQuestionsRequest,
+    DocumentRead,
+)
+from app.services.task_queue import complete_task, enqueue_task, pause_task
+from app.services.url_dedup import normalize_question
+
+router = APIRouter(prefix="/api/applications", tags=["applications"])
+
+
+@router.get("", response_model=list[ApplicationDetailRead])
+async def list_applications(
+    status: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> list[ApplicationDetailRead]:
+    stmt = select(Application).order_by(Application.updated_at.desc())
+    if status:
+        stmt = stmt.where(Application.status == status)
+    apps = (await db.execute(stmt)).scalars().all()
+
+    results: list[ApplicationDetailRead] = []
+    for app_row in apps:
+        job = await db.get(Job, app_row.job_id)
+        docs = (
+            await db.execute(
+                select(Document)
+                .where(Document.application_id == app_row.id)
+                .order_by(Document.created_at.desc())
+            )
+        ).scalars().all()
+        pending_q = (
+            await db.scalar(
+                select(func.count(QAEntry.id)).where(
+                    QAEntry.source_application_id == app_row.id,
+                    QAEntry.status == "pending_review",
+                )
+            )
+            or 0
+        )
+        results.append(
+            ApplicationDetailRead(
+                id=app_row.id,
+                job_id=app_row.job_id,
+                job_title=job.title if job else None,
+                company_name=job.company_name if job else None,
+                canonical_url=job.canonical_url if job else None,
+                status=app_row.status,
+                approval_granted=app_row.approval_granted,
+                notes=app_row.notes,
+                form_snapshot=app_row.form_snapshot or {},
+                resume_doc_id=app_row.resume_doc_id,
+                cover_letter_doc_id=app_row.cover_letter_doc_id,
+                documents=[DocumentRead.model_validate(d) for d in docs],
+                pending_questions_count=pending_q,
+                submitted_at=app_row.submitted_at,
+                created_at=app_row.created_at,
+                updated_at=app_row.updated_at,
+            )
+        )
+    return results
+
+
+@router.post("/{application_id}/unknown-questions", response_model=ApplicationRead)
+async def report_unknown_questions(
+    application_id: uuid.UUID,
+    payload: ApplicationUnknownQuestionsRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ApplicationRead:
+    """Pause application when OpenBot encounters unclear/unknown questions and log them to Knowledge Base."""
+    app_row = await db.get(Application, application_id)
+    if app_row is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    logged_ids: list[str] = []
+    for raw_q in payload.questions:
+        cleaned = raw_q.strip()
+        if not cleaned:
+            continue
+        norm = normalize_question(cleaned)
+        existing = await db.scalar(select(QAEntry).where(QAEntry.question_normalized == norm))
+        if existing is None:
+            entry = QAEntry(
+                question_normalized=norm,
+                question_raw=cleaned,
+                status="pending_review",
+                source_application_id=app_row.id,
+            )
+            db.add(entry)
+            await db.flush()
+            logged_ids.append(str(entry.id))
+        else:
+            if existing.status != "verified":
+                existing.source_application_id = app_row.id
+            logged_ids.append(str(existing.id))
+
+    app_row.status = "needs_answers"
+    if payload.form_snapshot:
+        app_row.form_snapshot = payload.form_snapshot
+
+    if payload.task_id:
+        await pause_task(
+            db,
+            task_id=payload.task_id,
+            reason="unknown_questions",
+            details={"application_id": str(app_row.id), "question_ids": logged_ids},
+        )
+    else:
+        await db.commit()
+
+    await db.refresh(app_row)
+    return ApplicationRead.model_validate(app_row)
+
+
+@router.post("/{application_id}/ready-for-approval", response_model=ApplicationRead)
+async def mark_ready_for_approval(
+    application_id: uuid.UUID,
+    payload: ApplicationReadyForApprovalRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ApplicationRead:
+    """OpenBot reports a filled form snapshot and pauses for final user approval before Submit."""
+    app_row = await db.get(Application, application_id)
+    if app_row is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    app_row.status = "awaiting_approval"
+    app_row.form_snapshot = payload.form_snapshot
+    if payload.notes:
+        app_row.notes = payload.notes
+
+    if payload.task_id:
+        await pause_task(
+            db,
+            task_id=payload.task_id,
+            reason="awaiting_final_approval",
+            details={"application_id": str(app_row.id)},
+        )
+    else:
+        await db.commit()
+
+    await db.refresh(app_row)
+    return ApplicationRead.model_validate(app_row)
+
+
+@router.post("/{application_id}/approve", response_model=ApplicationRead)
+async def approve_application(
+    application_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ApplicationRead:
+    """User grants final submission approval in the Portal -> enqueues submit_application for OpenBot."""
+    app_row = await db.get(Application, application_id)
+    if app_row is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+    app_row.approval_granted = True
+    app_row.status = "submitting"
+    await enqueue_task(
+        db,
+        skill_name="application",
+        task_type="submit_application",
+        payload={"application_id": str(app_row.id), "job_id": str(app_row.job_id)},
+        priority=20,
+    )
+    await db.commit()
+    await db.refresh(app_row)
+    return ApplicationRead.model_validate(app_row)
+
+
+@router.post("/{application_id}/submitted", response_model=ApplicationRead)
+async def mark_application_submitted(
+    application_id: uuid.UUID,
+    payload: ApplicationSubmittedRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ApplicationRead:
+    """OpenBot confirms final form submission -> updates Application, Job, and logs ApplicationEvent."""
+    app_row = await db.get(Application, application_id)
+    if app_row is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    now = datetime.now(timezone.utc)
+    app_row.status = "submitted"
+    app_row.submitted_at = now
+    if payload.notes:
+        app_row.notes = payload.notes
+
+    job = await db.get(Job, app_row.job_id)
+    if job is not None:
+        job.status = "applied"
+
+    summary = "Application submitted via OpenBot."
+    if payload.confirmation_id:
+        summary += f" Confirmation ID: {payload.confirmation_id}"
+    db.add(
+        ApplicationEvent(
+            application_id=app_row.id,
+            event_type="status_change",
+            summary=summary,
+            occurred_at=now,
+        )
+    )
+
+    if payload.task_id:
+        await complete_task(
+            db,
+            task_id=payload.task_id,
+            result_payload={
+                "application_id": str(app_row.id),
+                "confirmation_id": payload.confirmation_id,
+                "submitted_at": now.isoformat(),
+            },
+        )
+    else:
+        await db.commit()
+
+    await db.refresh(app_row)
+    return ApplicationRead.model_validate(app_row)

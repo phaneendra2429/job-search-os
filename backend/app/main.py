@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api import (
+    applications,
+    dashboard,
+    documents,
+    health,
+    inbox,
+    jobs,
+    knowledge_base,
+    outreach,
+    tasks,
+)
+from app.core.config import settings
+from app.core.database import AsyncSessionLocal
+from app.services.seed_loader import seed_initial_data
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    settings.storage_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        async with AsyncSessionLocal() as session:
+            await seed_initial_data(session)
+    except Exception:
+        # Tables may not yet be migrated on initial container boot; CLI runs alembic upgrade head
+        pass
+    yield
+
+
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.app_version,
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(health.router)
+app.include_router(dashboard.router)
+app.include_router(jobs.router)
+app.include_router(applications.router)
+app.include_router(documents.router)
+app.include_router(knowledge_base.router)
+app.include_router(outreach.router)
+app.include_router(inbox.router)
+app.include_router(tasks.router)
