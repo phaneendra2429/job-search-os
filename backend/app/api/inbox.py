@@ -32,7 +32,34 @@ async def list_inbox_events(
     if event_type:
         stmt = stmt.where(ApplicationEvent.event_type == event_type)
     rows = (await db.execute(stmt)).scalars().all()
-    return [ApplicationEventRead.model_validate(r) for r in rows]
+
+    enriched: list[ApplicationEventRead] = []
+    for r in rows:
+        company_name: str | None = None
+        job_title: str | None = None
+        app_status: str | None = None
+        if r.application_id:
+            app_row = await db.get(Application, r.application_id)
+            if app_row:
+                app_status = app_row.status
+                job = await db.get(Job, app_row.job_id)
+                if job:
+                    company_name = job.company_name
+                    job_title = job.title
+        enriched.append(
+            ApplicationEventRead(
+                id=r.id,
+                application_id=r.application_id,
+                event_type=r.event_type,
+                summary=r.summary,
+                email_thread_id=r.email_thread_id,
+                occurred_at=r.occurred_at,
+                company_name=company_name,
+                job_title=job_title,
+                application_status=app_status,
+            )
+        )
+    return enriched
 
 
 @router.post("/sync/trigger")

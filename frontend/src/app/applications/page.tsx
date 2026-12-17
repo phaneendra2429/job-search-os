@@ -10,6 +10,7 @@ import {
   List,
   Send,
   ShieldCheck,
+  XCircle,
 } from "lucide-react";
 import { api, ApplicationItem } from "@/lib/api";
 import { useApp } from "@/components/providers/AppProviders";
@@ -51,6 +52,15 @@ export default function ApplicationsPage() {
     await api.approveApplication(id);
     toast("Submission approved", {
       description: "OpenBot has been authorized to submit this application.",
+    });
+    await load();
+  };
+
+  const handleDeny = async (id: string) => {
+    await api.denyApplication(id);
+    toast("Application denied", {
+      type: "warning",
+      description: "Marked as rejected; OpenBot will not submit this application.",
     });
     await load();
   };
@@ -182,10 +192,18 @@ export default function ApplicationsPage() {
                     </div>
                   </td>
                   <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                    {!app.approval_granted && app.status !== "submitted" ? (
-                      <Button size="sm" onClick={() => setActiveApp(app)}>
-                        Review &amp; Approve
-                      </Button>
+                    {app.status === "rejected" ? (
+                      <Badge variant="danger">Denied</Badge>
+                    ) : !app.approval_granted && app.status !== "submitted" ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button size="sm" variant="danger" onClick={() => handleDeny(app.id)}>
+                          <XCircle className="h-3.5 w-3.5" />
+                          Deny
+                        </Button>
+                        <Button size="sm" onClick={() => setActiveApp(app)}>
+                          Review &amp; Approve
+                        </Button>
+                      </div>
                     ) : (
                       <Badge variant="success">Authorized</Badge>
                     )}
@@ -257,12 +275,20 @@ export default function ApplicationsPage() {
                   ? "Submission already authorized."
                   : "Review resume & form fields before authorizing OpenBot to submit."}
               </span>
-              {!activeApp.approval_granted && activeApp.status !== "submitted" && (
-                <Button onClick={() => handleApprove(activeApp.id)}>
-                  <CheckCircle2 className="h-4 w-4" />
-                  Approve &amp; Submit
-                </Button>
-              )}
+              {!activeApp.approval_granted &&
+                activeApp.status !== "submitted" &&
+                activeApp.status !== "rejected" && (
+                  <div className="flex items-center gap-2">
+                    <Button variant="danger" onClick={() => handleDeny(activeApp.id)}>
+                      <XCircle className="h-4 w-4" />
+                      Deny
+                    </Button>
+                    <Button onClick={() => handleApprove(activeApp.id)}>
+                      <CheckCircle2 className="h-4 w-4" />
+                      Approve &amp; Submit
+                    </Button>
+                  </div>
+                )}
             </div>
           )
         }

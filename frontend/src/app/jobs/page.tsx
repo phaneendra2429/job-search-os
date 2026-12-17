@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  ArrowDownWideNarrow,
   Briefcase,
   CheckSquare,
   ExternalLink,
@@ -31,6 +32,13 @@ const STATUS_TABS = [
   { key: "selected", label: "Selected" },
   { key: "applied", label: "Applied" },
   { key: "filtered_out", label: "Filtered Out" },
+];
+
+const SCORE_FILTERS = [
+  { key: "", label: "Any" },
+  { key: "60", label: "60+" },
+  { key: "75", label: "75+" },
+  { key: "85", label: "85+" },
 ];
 
 export default function JobBoardPage() {
@@ -115,6 +123,17 @@ export default function JobBoardPage() {
     });
   };
 
+  const allVisibleSelected =
+    jobs.length > 0 && jobs.every((j) => selectedIds.has(j.id));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(jobs.map((j) => j.id)));
+    }
+  };
+
   const selectAllQualified = () => {
     const qualifiedIds = jobs.filter((j) => j.status === "qualified").map((j) => j.id);
     if (!qualifiedIds.length) {
@@ -127,35 +146,67 @@ export default function JobBoardPage() {
 
   const handleQueueBatch = async () => {
     if (!selectedIds.size) return;
-    const res = await api.selectBatch(Array.from(selectedIds));
-    toast(`Queued ${res.queued_applications} application(s)`, {
-      description: "OpenBot Resume Building tasks have been added to the queue.",
-    });
-    setSelectedIds(new Set());
-    await loadJobs();
+    try {
+      const res = await api.selectBatch(Array.from(selectedIds));
+      toast(`Queued ${res.queued_applications} application(s)`, {
+        description: "OpenBot Resume Building tasks have been added to the queue.",
+      });
+      setSelectedIds(new Set());
+      await loadJobs();
+    } catch {
+      toast("Failed to queue applications", { type: "error" });
+    }
   };
 
   const handleOverrideStatus = async (jobId: string, nextStatus: string) => {
-    const updated = await api.updateJobStatus(jobId, nextStatus);
-    setActiveJob(updated);
-    toast(`Job marked as ${nextStatus}`, { type: "info" });
-    await loadJobs();
+    try {
+      const updated = await api.updateJobStatus(jobId, nextStatus);
+      setActiveJob(updated);
+      toast(`Job marked as ${nextStatus}`, { type: "info" });
+      await loadJobs();
+    } catch {
+      toast("Failed to update job status", { type: "error" });
+    }
   };
 
   const handleDeleteJob = async (jobId: string) => {
-    await api.deleteJob(jobId);
-    if (activeJob?.id === jobId) setActiveJob(null);
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      next.delete(jobId);
-      return next;
-    });
-    toast("Job deleted", { type: "info" });
-    await loadJobs();
+    try {
+      await api.deleteJob(jobId);
+      if (activeJob?.id === jobId) setActiveJob(null);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(jobId);
+        return next;
+      });
+      toast("Job deleted", { type: "info" });
+      await loadJobs();
+    } catch (err) {
+      toast("Failed to delete job", {
+        type: "error",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleDeleteBatch = async () => {
+    if (!selectedIds.size) return;
+    try {
+      const ids = Array.from(selectedIds);
+      const res = await api.deleteJobsBatch(ids);
+      if (activeJob && selectedIds.has(activeJob.id)) setActiveJob(null);
+      setSelectedIds(new Set());
+      toast(`Deleted ${res.deleted_count} job(s)`, { type: "info" });
+      await loadJobs();
+    } catch (err) {
+      toast("Failed to delete selected jobs", {
+        type: "error",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
   };
 
   return (
-    <div className="space-y-5 pb-16">
+    <div className="space-y-5 pb-20">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-foreground">Job Board</h2>
@@ -175,52 +226,81 @@ export default function JobBoardPage() {
         </div>
       </div>
 
-      {/* Filter Toolbar */}
+      {/* Polished Filter & Sort Toolbar */}
       <Card className="space-y-3.5 p-4">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab.key || "all"}
-              onClick={() => setStatusFilter(tab.key)}
-              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                statusFilter === tab.key
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border bg-muted/40 p-1">
+            {STATUS_TABS.map((tab) => (
+              <button
+                key={tab.key || "all"}
+                onClick={() => setStatusFilter(tab.key)}
+                className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
+                  statusFilter === tab.key
+                    ? "bg-card text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Min Score Segmented Pill */}
+            <div className="flex items-center gap-1 rounded-xl border border-border bg-muted/40 p-1">
+              <span className="px-2 text-[11px] font-medium text-muted-foreground">
+                Score
+              </span>
+              {SCORE_FILTERS.map((sf) => (
+                <button
+                  key={sf.key || "any"}
+                  onClick={() => setMinScore(sf.key)}
+                  className={`cursor-pointer rounded-lg px-2 py-1 font-mono text-[11px] font-medium transition-all ${
+                    minScore === sf.key
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {sf.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Sort Segmented Toggle */}
+            <div className="flex items-center gap-1 rounded-xl border border-border bg-muted/40 p-1">
+              <ArrowDownWideNarrow className="ml-1.5 h-3.5 w-3.5 text-muted-foreground" />
+              <button
+                onClick={() => setSortBy("created_at")}
+                className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium transition-all ${
+                  sortBy === "created_at"
+                    ? "bg-card text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Newest
+              </button>
+              <button
+                onClick={() => setSortBy("match_score")}
+                className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium transition-all ${
+                  sortBy === "match_score"
+                    ? "bg-card text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Top Score
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search role, company, location..."
-              className="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3 text-sm text-foreground focus:border-primary focus:outline-none"
-            />
-          </div>
-          <select
-            value={minScore}
-            onChange={(e) => setMinScore(e.target.value)}
-            className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none"
-          >
-            <option value="">Min Match Score: Any</option>
-            <option value="60">Score 60+</option>
-            <option value="75">Score 75+</option>
-            <option value="85">Score 85+</option>
-          </select>
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as "created_at" | "match_score")}
-            className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none"
-          >
-            <option value="created_at">Sort: Newest Imported</option>
-            <option value="match_score">Sort: Highest Match Score</option>
-          </select>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by role title, company, location, or URL..."
+            className="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+          />
         </div>
       </Card>
 
@@ -248,7 +328,15 @@ export default function JobBoardPage() {
           <table className="w-full text-left text-sm">
             <thead className="border-b border-border bg-muted/40 text-xs font-medium uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="w-10 px-4 py-3">Sel</th>
+                <th className="w-10 px-4 py-3">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all visible jobs"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAllVisible}
+                    className="h-4 w-4 cursor-pointer accent-primary"
+                  />
+                </th>
                 <th className="px-4 py-3">Role &amp; Company</th>
                 <th className="px-4 py-3">Portal</th>
                 <th className="px-4 py-3">AI Score</th>
@@ -325,14 +413,18 @@ export default function JobBoardPage() {
         </Card>
       )}
 
-      {/* Sticky Bulk Action Bar */}
+      {/* Sticky Bulk Action Bar (Queue OR Bulk Delete) */}
       {selectedIds.size > 0 && (
-        <div className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-primary/40 bg-card px-5 py-3 shadow-2xl">
+        <div className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-primary/40 bg-card px-4 py-2.5 shadow-2xl">
           <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
             {selectedIds.size} selected
           </span>
           <Button size="sm" onClick={handleQueueBatch}>
-            Queue for OpenBot Applications
+            Queue for Applications
+          </Button>
+          <Button size="sm" variant="danger" onClick={handleDeleteBatch}>
+            <Trash2 className="h-3.5 w-3.5" />
+            Delete Selected
           </Button>
           <button
             onClick={() => setSelectedIds(new Set())}
@@ -357,7 +449,7 @@ export default function JobBoardPage() {
             <select
               value={sourcePortal}
               onChange={(e) => setSourcePortal(e.target.value)}
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+              className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground"
             >
               <option value="jobright">Jobright / Jobwrite</option>
               <option value="builtin">BuiltIn</option>

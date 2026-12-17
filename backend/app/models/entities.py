@@ -68,7 +68,12 @@ class Job(Base):
     )
 
     company: Mapped[Company | None] = relationship(back_populates="jobs")
-    application: Mapped[Application | None] = relationship(back_populates="job", uselist=False)
+    application: Mapped[Application | None] = relationship(
+        back_populates="job",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
 
 class Application(Base):
@@ -91,8 +96,16 @@ class Application(Base):
     )
 
     job: Mapped[Job] = relationship(back_populates="application")
-    documents: Mapped[list[Document]] = relationship(back_populates="application")
-    events: Mapped[list[ApplicationEvent]] = relationship(back_populates="application")
+    documents: Mapped[list[Document]] = relationship(
+        back_populates="application",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    events: Mapped[list[ApplicationEvent]] = relationship(
+        back_populates="application",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
 
 class Document(Base):

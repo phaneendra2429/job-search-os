@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.models.entities import Application, ApplicationEvent, Document, Job, QAEntry
 from app.schemas.dto import (
+    ApplicationDenyRequest,
     ApplicationDetailRead,
     ApplicationRead,
     ApplicationReadyForApprovalRequest,
@@ -173,6 +174,35 @@ async def approve_application(
         task_type="submit_application",
         payload={"application_id": str(app_row.id), "job_id": str(app_row.job_id)},
         priority=20,
+    )
+    await db.commit()
+    await db.refresh(app_row)
+    return ApplicationRead.model_validate(app_row)
+
+
+@router.post("/{application_id}/deny", response_model=ApplicationRead)
+async def deny_application(
+    application_id: uuid.UUID,
+    payload: ApplicationDenyRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> ApplicationRead:
+    """User denies/cancels an application in the Portal -> marks rejected and prevents submission."""
+    app_row = await db.get(Application, application_id)
+    if app_row is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    reason = (payload.reason if payload else "Denied by user in Portal").strip()
+    app_row.approval_granted = False
+    app_row.status = "rejected"
+    app_row.notes = reason
+
+    db.add(
+        ApplicationEvent(
+            application_id=app_row.id,
+            event_type="rejection",
+            summary=f"Application denied in Portal: {reason}",
+            occurred_at=datetime.now(timezone.utc),
+        )
     )
     await db.commit()
     await db.refresh(app_row)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -11,6 +11,7 @@ from app.models.entities import Application, Company, Job
 from app.schemas.dto import (
     CompanyRead,
     CompanyTargetUpdate,
+    JobBatchDeleteRequest,
     JobBatchSelectRequest,
     JobEvaluationSubmit,
     JobExtractionSubmit,
@@ -311,6 +312,17 @@ async def toggle_target_company(
     return CompanyRead.model_validate(company)
 
 
+@router.post("/delete-batch")
+async def delete_jobs_batch(
+    payload: JobBatchDeleteRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, int]:
+    """Hard-delete multiple jobs (and their cascaded applications/documents) in one request."""
+    res = await db.execute(delete(Job).where(Job.id.in_(payload.job_ids)))
+    await db.commit()
+    return {"deleted_count": res.rowcount or 0}
+
+
 @router.post("/{job_id}/not-found")
 async def mark_job_not_found(
     job_id: uuid.UUID,
@@ -323,7 +335,7 @@ async def mark_job_not_found(
         raise HTTPException(status_code=404, detail="Job not found")
 
     canonical_url = job.canonical_url
-    await db.delete(job)
+    await db.execute(delete(Job).where(Job.id == job_id))
 
     if payload.task_id:
         await complete_task(
@@ -350,7 +362,7 @@ async def delete_job(
     job = await db.get(Job, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
-    await db.delete(job)
+    await db.execute(delete(Job).where(Job.id == job_id))
     await db.commit()
     return {"deleted": True}
 

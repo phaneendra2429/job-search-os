@@ -24,6 +24,9 @@ export interface ApplicationEventItem {
   summary: string;
   email_thread_id: string | null;
   occurred_at: string;
+  company_name?: string | null;
+  job_title?: string | null;
+  application_status?: string | null;
 }
 
 export interface JobEvaluation {
@@ -233,6 +236,11 @@ export const api = {
     apiFetch<{ deleted: boolean }>(`/api/jobs/${job_id}`, {
       method: "DELETE",
     }),
+  deleteJobsBatch: (job_ids: string[]) =>
+    apiFetch<{ deleted_count: number }>("/api/jobs/delete-batch", {
+      method: "POST",
+      body: JSON.stringify({ job_ids }),
+    }),
   importJobs: (urls: string[], source_portal?: string) =>
     apiFetch<JobImportResult>("/api/jobs/import", {
       method: "POST",
@@ -247,6 +255,11 @@ export const api = {
     apiFetch<ApplicationItem[]>(`/api/applications${status ? `?status=${encodeURIComponent(status)}` : ""}`),
   approveApplication: (id: string) =>
     apiFetch<ApplicationItem>(`/api/applications/${id}/approve`, { method: "POST" }),
+  denyApplication: (id: string, reason = "Denied by user in Portal") =>
+    apiFetch<ApplicationItem>(`/api/applications/${id}/deny`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
   documentDownloadUrl: (docId: string) => `${API_BASE_URL}/api/documents/${docId}/download`,
   listContacts: (role_category?: string) =>
     apiFetch<ContactItem[]>(

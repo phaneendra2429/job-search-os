@@ -186,3 +186,45 @@ async def test_job_not_found_hard_deletes_and_completes_task(client: AsyncClient
     del_res = await client.delete(f"/api/jobs/{remaining[0]['id']}")
     assert del_res.status_code == 200
     assert len((await client.get("/api/jobs")).json()) == 0
+
+
+@pytest.mark.asyncio
+async def test_job_cascade_delete_batch_delete_and_application_deny(client: AsyncClient):
+    imp = await client.post(
+        "/api/jobs/import",
+        json={
+            "urls": [
+                "https://boards.greenhouse.io/c1/jobs/1",
+                "https://boards.greenhouse.io/c2/jobs/2",
+                "https://boards.greenhouse.io/c3/jobs/3",
+            ]
+        },
+    )
+    job_ids = [j["id"] for j in imp.json()["imported_jobs"]]
+
+    # Create applications for jobs 0 and 1
+    await client.post("/api/jobs/select-batch", json={"job_ids": [job_ids[0], job_ids[1]]})
+    apps = (await client.get("/api/applications")).json()
+    assert len(apps) == 2
+
+    # Deny first application
+    deny_res = await client.post(
+        f"/api/applications/{apps[0]['id']}/deny",
+        json={"reason": "Role location mismatch"},
+    )
+    assert deny_res.status_code == 200
+    assert deny_res.json()["status"] == "rejected"
+    assert deny_res.json()["approval_granted"] is False
+
+    # Cascade-delete job with an existing application (regression test for NotNullViolationError)
+    single_del = await client.delete(f"/api/jobs/{job_ids[0]}")
+    assert single_del.status_code == 200
+
+    # Batch-delete remaining 2 jobs (one with application, one without)
+    batch_del = await client.post(
+        "/api/jobs/delete-batch",
+        json={"job_ids": [job_ids[1], job_ids[2]]},
+    )
+    assert batch_del.status_code == 200
+    assert batch_del.json()["deleted_count"] == 2
+    assert len((await client.get("/api/jobs")).json()) == 0

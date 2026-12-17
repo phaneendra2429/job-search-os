@@ -71,6 +71,10 @@ class JobNotFoundRequest(BaseModel):
     task_id: uuid.UUID | None = None
 
 
+class JobBatchDeleteRequest(BaseModel):
+    job_ids: list[uuid.UUID] = Field(..., min_length=1)
+
+
 class CompanyRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -248,6 +252,10 @@ class ApplicationSubmittedRequest(BaseModel):
     confirmation_id: str | None = None
     notes: str | None = None
     task_id: uuid.UUID | None = None
+
+
+class ApplicationDenyRequest(BaseModel):
+    reason: str = "Denied by user in Portal"
 
 
 class ApplicationDetailRead(BaseModel):
@@ -435,6 +443,9 @@ class ApplicationEventRead(BaseModel):
     summary: str
     email_thread_id: str | None = None
     occurred_at: datetime
+    company_name: str | None = None
+    job_title: str | None = None
+    application_status: str | None = None
 
 
 class DashboardOverviewResponse(BaseModel):
