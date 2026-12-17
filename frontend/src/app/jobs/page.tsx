@@ -1,11 +1,14 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowDownWideNarrow,
+  ArrowUpDown,
   Briefcase,
+  Check,
   CheckSquare,
+  ChevronDown,
   ExternalLink,
+  Filter,
   Plus,
   Search,
   Sparkles,
@@ -24,8 +27,8 @@ import {
 } from "@/components/ui/primitives";
 import { Drawer } from "@/components/ui/Drawer";
 
-const STATUS_TABS = [
-  { key: "", label: "All" },
+const STATUS_OPTIONS = [
+  { key: "", label: "All Statuses" },
   { key: "imported", label: "Imported" },
   { key: "processing", label: "Evaluating" },
   { key: "qualified", label: "Qualified" },
@@ -34,11 +37,25 @@ const STATUS_TABS = [
   { key: "filtered_out", label: "Filtered Out" },
 ];
 
-const SCORE_FILTERS = [
-  { key: "", label: "Any" },
-  { key: "60", label: "60+" },
-  { key: "75", label: "75+" },
-  { key: "85", label: "85+" },
+const SCORE_OPTIONS = [
+  { key: "", label: "Any Score" },
+  { key: "60", label: "60+ Match" },
+  { key: "75", label: "75+ Match" },
+  { key: "85", label: "85+ Match" },
+];
+
+const PORTAL_OPTIONS = [
+  { key: "", label: "All Portals" },
+  { key: "jobright", label: "Jobright" },
+  { key: "greenhouse", label: "Greenhouse" },
+  { key: "builtin", label: "BuiltIn" },
+  { key: "startups", label: "Startups" },
+  { key: "linkedin", label: "LinkedIn" },
+];
+
+const SORT_OPTIONS: { key: "created_at" | "match_score"; label: string }[] = [
+  { key: "created_at", label: "Newest First" },
+  { key: "match_score", label: "Highest Match Score" },
 ];
 
 export default function JobBoardPage() {
@@ -57,11 +74,17 @@ export default function JobBoardPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeJob, setActiveJob] = useState<JobItem | null>(null);
 
-  // Filters
+  // Filters & Sort
   const [statusFilter, setStatusFilter] = useState("");
+  const [portalFilter, setPortalFilter] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [minScore, setMinScore] = useState<string>("");
+  const [minScore, setMinScore] = useState("");
   const [sortBy, setSortBy] = useState<"created_at" | "match_score">("created_at");
+
+  // Dropdown popovers
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const toolbarRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -70,10 +93,22 @@ export default function JobBoardPage() {
     }
   }, []);
 
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
+        setFilterMenuOpen(false);
+        setSortMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
   const loadJobs = useCallback(async () => {
     try {
       const data = await api.listJobs({
         status: statusFilter || undefined,
+        source_portal: portalFilter || undefined,
         search: searchQuery.trim() || undefined,
         min_score: minScore ? Number(minScore) : undefined,
         sort_by: sortBy,
@@ -85,7 +120,7 @@ export default function JobBoardPage() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, searchQuery, minScore, sortBy]);
+  }, [statusFilter, portalFilter, searchQuery, minScore, sortBy]);
 
   useEffect(() => {
     loadJobs();
@@ -123,8 +158,7 @@ export default function JobBoardPage() {
     });
   };
 
-  const allVisibleSelected =
-    jobs.length > 0 && jobs.every((j) => selectedIds.has(j.id));
+  const allVisibleSelected = jobs.length > 0 && jobs.every((j) => selectedIds.has(j.id));
 
   const toggleSelectAllVisible = () => {
     if (allVisibleSelected) {
@@ -205,8 +239,22 @@ export default function JobBoardPage() {
     }
   };
 
+  const clearAllFilters = () => {
+    setStatusFilter("");
+    setPortalFilter("");
+    setMinScore("");
+    setSearchQuery("");
+  };
+
+  const activeFilterCount =
+    (statusFilter ? 1 : 0) + (portalFilter ? 1 : 0) + (minScore ? 1 : 0);
+
+  const currentSortLabel =
+    SORT_OPTIONS.find((s) => s.key === sortBy)?.label || "Newest First";
+
   return (
     <div className="space-y-5 pb-20">
+      {/* Header + Always-Visible Batch Actions */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-foreground">Job Board</h2>
@@ -214,95 +262,228 @@ export default function JobBoardPage() {
             Backend deduplicates batch URLs; OpenBot extracts JDs and evaluates profile fit.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={selectAllQualified}>
-            <CheckSquare className="h-4 w-4" />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={selectAllQualified}>
+            <CheckSquare className="h-3.5 w-3.5" />
             Select Qualified
           </Button>
-          <Button onClick={() => setImportOpen(true)}>
-            <Plus className="h-4 w-4" />
+          <Button
+            variant="danger"
+            size="sm"
+            disabled={selectedIds.size === 0}
+            onClick={handleDeleteBatch}
+            title="Select one or more jobs using checkboxes to delete them together"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Delete Selected{selectedIds.size > 0 ? ` (${selectedIds.size})` : ""}
+          </Button>
+          <Button size="sm" onClick={() => setImportOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
             Batch Import URLs
           </Button>
         </div>
       </div>
 
-      {/* Polished Filter & Sort Toolbar */}
-      <Card className="space-y-3.5 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border bg-muted/40 p-1">
-            {STATUS_TABS.map((tab) => (
-              <button
-                key={tab.key || "all"}
-                onClick={() => setStatusFilter(tab.key)}
-                className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
-                  statusFilter === tab.key
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+      {/* Redesigned Search + Filter Dropdown + Sort Dropdown Bar */}
+      <div ref={toolbarRef} className="space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Search Input */}
+          <div className="relative min-w-[240px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search jobs by role, company, location, or URL..."
+              className="w-full rounded-xl border border-border bg-card py-2 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+            />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Min Score Segmented Pill */}
-            <div className="flex items-center gap-1 rounded-xl border border-border bg-muted/40 p-1">
-              <span className="px-2 text-[11px] font-medium text-muted-foreground">
-                Score
-              </span>
-              {SCORE_FILTERS.map((sf) => (
-                <button
-                  key={sf.key || "any"}
-                  onClick={() => setMinScore(sf.key)}
-                  className={`cursor-pointer rounded-lg px-2 py-1 font-mono text-[11px] font-medium transition-all ${
-                    minScore === sf.key
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {sf.label}
-                </button>
-              ))}
-            </div>
+          {/* Filter Dropdown Button + Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setFilterMenuOpen((o) => !o);
+                setSortMenuOpen(false);
+              }}
+              className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-medium transition-colors ${
+                activeFilterCount > 0 || filterMenuOpen
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-card text-foreground hover:bg-muted/60"
+              }`}
+            >
+              <Filter className="h-4 w-4" />
+              <span>Filter</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded-full bg-primary px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary-foreground">
+                  {activeFilterCount}
+                </span>
+              )}
+              <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+            </button>
 
-            {/* Sort Segmented Toggle */}
-            <div className="flex items-center gap-1 rounded-xl border border-border bg-muted/40 p-1">
-              <ArrowDownWideNarrow className="ml-1.5 h-3.5 w-3.5 text-muted-foreground" />
-              <button
-                onClick={() => setSortBy("created_at")}
-                className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium transition-all ${
-                  sortBy === "created_at"
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                Newest
-              </button>
-              <button
-                onClick={() => setSortBy("match_score")}
-                className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium transition-all ${
-                  sortBy === "match_score"
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                Top Score
-              </button>
-            </div>
+            {filterMenuOpen && (
+              <div className="absolute right-0 z-30 mt-2 w-80 rounded-2xl border border-border bg-card p-4 shadow-2xl">
+                <div className="mb-3 flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Filter Jobs
+                  </span>
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearAllFilters}
+                      className="cursor-pointer text-xs font-medium text-primary hover:underline"
+                    >
+                      Reset all
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-4">
+                  {/* Status */}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-medium text-foreground">Status</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {STATUS_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.key || "all"}
+                          type="button"
+                          onClick={() => setStatusFilter(opt.key)}
+                          className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                            statusFilter === opt.key
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Minimum Score */}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-medium text-foreground">Minimum AI Score</span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {SCORE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.key || "any"}
+                          type="button"
+                          onClick={() => setMinScore(opt.key)}
+                          className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            minScore === opt.key
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Source Portal */}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-medium text-foreground">Source Portal</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PORTAL_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.key || "all"}
+                          type="button"
+                          onClick={() => setPortalFilter(opt.key)}
+                          className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                            portalFilter === opt.key
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Sort Dropdown Button + Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setSortMenuOpen((o) => !o);
+                setFilterMenuOpen(false);
+              }}
+              className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-medium transition-colors ${
+                sortMenuOpen
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-card text-foreground hover:bg-muted/60"
+              }`}
+            >
+              <ArrowUpDown className="h-4 w-4 text-muted-foreground" />
+              <span>Sort: {currentSortLabel}</span>
+              <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+            </button>
+
+            {sortMenuOpen && (
+              <div className="absolute right-0 z-30 mt-2 w-56 rounded-xl border border-border bg-card p-1.5 shadow-2xl">
+                {SORT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      setSortBy(opt.key);
+                      setSortMenuOpen(false);
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                  >
+                    <span>{opt.label}</span>
+                    {sortBy === opt.key && <Check className="h-3.5 w-3.5 text-primary" />}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by role title, company, location, or URL..."
-            className="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-          />
-        </div>
-      </Card>
+        {/* Active Filter Chips */}
+        {activeFilterCount > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-muted-foreground">Active filters:</span>
+            {statusFilter && (
+              <button
+                onClick={() => setStatusFilter("")}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-medium text-primary"
+              >
+                Status: {statusFilter} <X className="h-3 w-3" />
+              </button>
+            )}
+            {minScore && (
+              <button
+                onClick={() => setMinScore("")}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-medium text-primary"
+              >
+                Score: {minScore}+ <X className="h-3 w-3" />
+              </button>
+            )}
+            {portalFilter && (
+              <button
+                onClick={() => setPortalFilter("")}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-medium text-primary"
+              >
+                Portal: {portalFilter} <X className="h-3 w-3" />
+              </button>
+            )}
+            <button
+              onClick={clearAllFilters}
+              className="cursor-pointer text-muted-foreground underline hover:text-foreground"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Full-Width Job Table */}
       {loading ? (
@@ -315,12 +496,19 @@ export default function JobBoardPage() {
         <EmptyState
           icon={<Briefcase className="h-5 w-5" />}
           title="No jobs match your filters"
-          description="Paste a batch of up to 50 job URLs from Jobright, BuiltIn, or startup portals to start OpenBot evaluation."
+          description="Adjust your filters or paste a batch of up to 50 job URLs to start OpenBot evaluation."
           action={
-            <Button size="sm" onClick={() => setImportOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Import Batch URLs
-            </Button>
+            <div className="flex gap-2">
+              {activeFilterCount > 0 && (
+                <Button size="sm" variant="secondary" onClick={clearAllFilters}>
+                  Reset Filters
+                </Button>
+              )}
+              <Button size="sm" onClick={() => setImportOpen(true)}>
+                <Plus className="h-4 w-4" />
+                Import Batch URLs
+              </Button>
+            </div>
           }
         />
       ) : (
@@ -413,7 +601,7 @@ export default function JobBoardPage() {
         </Card>
       )}
 
-      {/* Sticky Bulk Action Bar (Queue OR Bulk Delete) */}
+      {/* Floating Bulk Action Bar when scrolled */}
       {selectedIds.size > 0 && (
         <div className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-primary/40 bg-card px-4 py-2.5 shadow-2xl">
           <span className="font-mono text-xs font-semibold tabular-nums text-foreground">

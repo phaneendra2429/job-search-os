@@ -183,3 +183,24 @@ async def download_document(doc_id: uuid.UUID, db: AsyncSession = Depends(get_db
         media_type=media_type,
         filename=f"{doc.doc_type}_{doc.application_id}.{doc.file_format}",
     )
+
+
+@router.get("/{doc_id}/preview")
+async def preview_document(doc_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> FileResponse:
+    """Serve a PDF inline for in-browser preview without triggering a file download."""
+    doc = await db.get(Document, doc_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    path = Path(doc.storage_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Document file missing on disk")
+    media_type = (
+        "application/pdf"
+        if doc.file_format == "pdf"
+        else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    return FileResponse(
+        path=path,
+        media_type=media_type,
+        headers={"Content-Disposition": f'inline; filename="{doc.doc_type}_{doc.application_id}.{doc.file_format}"'},
+    )

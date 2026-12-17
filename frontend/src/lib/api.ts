@@ -261,6 +261,7 @@ export const api = {
       body: JSON.stringify({ reason }),
     }),
   documentDownloadUrl: (docId: string) => `${API_BASE_URL}/api/documents/${docId}/download`,
+  documentPreviewUrl: (docId: string) => `${API_BASE_URL}/api/documents/${docId}/preview`,
   listContacts: (role_category?: string) =>
     apiFetch<ContactItem[]>(
       `/api/outreach/contacts${role_category ? `?role_category=${encodeURIComponent(role_category)}` : ""}`

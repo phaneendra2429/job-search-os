@@ -38,7 +38,10 @@ async def list_tasks(
 ) -> list[TaskRead]:
     stmt = select(AgentTask).order_by(AgentTask.created_at.desc()).limit(limit)
     if status_filter:
-        stmt = stmt.where(AgentTask.status == status_filter)
+        if status_filter == "failed":
+            stmt = stmt.where(AgentTask.status.in_(["failed", "dead_letter"]))
+        else:
+            stmt = stmt.where(AgentTask.status == status_filter)
     if skill_name:
         stmt = stmt.where(AgentTask.skill_name == skill_name)
     result = await db.execute(stmt)

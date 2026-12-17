@@ -5,6 +5,8 @@ import Link from "next/link";
 import {
   CheckCircle2,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   Kanban,
   List,
@@ -31,6 +33,12 @@ export default function ApplicationsPage() {
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<"table" | "kanban">("table");
   const [activeApp, setActiveApp] = useState<ApplicationItem | null>(null);
+  const [previewDocId, setPreviewDocId] = useState<string | null>(null);
+
+  const openApplication = (app: ApplicationItem) => {
+    setActiveApp(app);
+    setPreviewDocId(null);
+  };
 
   const load = useCallback(async () => {
     try {
@@ -71,10 +79,6 @@ export default function ApplicationsPage() {
     if (status === "rejected") return "danger";
     return "info";
   };
-
-  const pdfResumeDoc = activeApp?.documents.find(
-    (d) => d.doc_type === "resume" && d.file_format === "pdf"
-  );
 
   return (
     <div className="space-y-5">
@@ -146,7 +150,7 @@ export default function ApplicationsPage() {
               {apps.map((app) => (
                 <tr
                   key={app.id}
-                  onClick={() => setActiveApp(app)}
+                  onClick={() => openApplication(app)}
                   className="cursor-pointer transition-colors hover:bg-muted/40"
                 >
                   <td className="px-4 py-3">
@@ -200,7 +204,7 @@ export default function ApplicationsPage() {
                           <XCircle className="h-3.5 w-3.5" />
                           Deny
                         </Button>
-                        <Button size="sm" onClick={() => setActiveApp(app)}>
+                        <Button size="sm" onClick={() => openApplication(app)}>
                           Review &amp; Approve
                         </Button>
                       </div>
@@ -235,7 +239,7 @@ export default function ApplicationsPage() {
                     colApps.map((app) => (
                       <button
                         key={app.id}
-                        onClick={() => setActiveApp(app)}
+                        onClick={() => openApplication(app)}
                         className="w-full cursor-pointer rounded-lg border border-border bg-card p-3 text-left shadow-xs transition-all hover:border-primary/50"
                       >
                         <p className="text-xs font-semibold text-foreground">
@@ -329,27 +333,48 @@ export default function ApplicationsPage() {
                           </p>
                         </div>
                       </div>
-                      <a
-                        href={api.documentDownloadUrl(doc.id)}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <Button size="sm" variant="secondary">
-                          <Download className="h-3.5 w-3.5" />
-                          Download
-                        </Button>
-                      </a>
+                      <div className="flex items-center gap-1.5">
+                        {doc.file_format === "pdf" && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              setPreviewDocId((prev) => (prev === doc.id ? null : doc.id))
+                            }
+                          >
+                            {previewDocId === doc.id ? (
+                              <>
+                                <EyeOff className="h-3.5 w-3.5" /> Hide
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="h-3.5 w-3.5" /> Preview
+                              </>
+                            )}
+                          </Button>
+                        )}
+                        <a
+                          href={api.documentDownloadUrl(doc.id)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <Button size="sm" variant="secondary">
+                            <Download className="h-3.5 w-3.5" />
+                            Download
+                          </Button>
+                        </a>
+                      </div>
                     </div>
                   ))}
                 </div>
               )}
 
-              {pdfResumeDoc && (
+              {previewDocId && (
                 <div className="overflow-hidden rounded-xl border border-border bg-background">
                   <iframe
-                    src={api.documentDownloadUrl(pdfResumeDoc.id)}
+                    src={api.documentPreviewUrl(previewDocId)}
                     title="Resume PDF Preview"
-                    className="h-80 w-full"
+                    className="h-96 w-full"
                   />
                 </div>
               )}

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Cpu, RefreshCw, RotateCcw } from "lucide-react";
+import { Cpu, RotateCcw, Unlock } from "lucide-react";
 import { api, AgentTask } from "@/lib/api";
 import { useApp } from "@/components/providers/AppProviders";
 import { Badge, Button, Card, EmptyState, Skeleton } from "@/components/ui/primitives";
@@ -11,9 +11,8 @@ const TASK_TABS = [
   { key: "", label: "All" },
   { key: "pending", label: "Pending" },
   { key: "running", label: "Running" },
-  { key: "waiting_user", label: "Waiting User" },
+  { key: "waiting_user", label: "Waiting on You" },
   { key: "failed", label: "Failed" },
-  { key: "dead_letter", label: "Dead Letter" },
   { key: "completed", label: "Completed" },
 ];
 
@@ -48,9 +47,12 @@ export default function AgentTasksPage() {
     await load();
   };
 
-  const handleReclaim = async () => {
+  const handleUnlockStuck = async () => {
     const res = await api.reclaimExpiredTasks();
-    toast(`Reclaimed ${res.reclaimed} expired lease(s)`, { type: "info" });
+    toast(`Unlocked ${res.reclaimed} stuck task(s)`, {
+      type: "info",
+      description: "Any task whose 5-minute worker lock timed out has been returned to Pending.",
+    });
     await load();
   };
 
@@ -67,6 +69,12 @@ export default function AgentTasksPage() {
     return "info";
   };
 
+  const formatStatusLabel = (status: string) => {
+    if (status === "dead_letter") return "Failed (Max Retries)";
+    if (status === "waiting_user") return "Waiting on You";
+    return status;
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -75,13 +83,18 @@ export default function AgentTasksPage() {
             Agent Tasks &amp; Recovery
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            PostgreSQL-backed task queue polled by OpenBot via atomic lease claiming.
+            Live queue of work polled by OpenBot, with one-click recovery for stuck or failed tasks.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={handleReclaim}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            Reclaim Expired Leases
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={handleUnlockStuck}
+            title="Resets tasks stuck in Running if OpenBot crashed or your PC went to sleep mid-task"
+          >
+            <Unlock className="h-3.5 w-3.5" />
+            Unlock Stuck Tasks
           </Button>
           <Button size="sm" variant="secondary" onClick={handleRetryAllFailed}>
             <RotateCcw className="h-3.5 w-3.5" />
@@ -143,7 +156,9 @@ export default function AgentTasksPage() {
                     </div>
                   </td>
                   <td className="px-4 py-3">
-                    <Badge variant={badgeVariant(task.status)}>{task.status}</Badge>
+                    <Badge variant={badgeVariant(task.status)}>
+                      {formatStatusLabel(task.status)}
+                    </Badge>
                   </td>
                   <td className="px-4 py-3 font-mono text-xs tabular-nums text-muted-foreground">
                     {task.claimed_by || "unclaimed"} · {task.attempts}/{task.max_attempts}
@@ -175,7 +190,9 @@ export default function AgentTasksPage() {
         {activeTask && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant={badgeVariant(activeTask.status)}>{activeTask.status}</Badge>
+              <Badge variant={badgeVariant(activeTask.status)}>
+                {formatStatusLabel(activeTask.status)}
+              </Badge>
               <Badge>
                 Attempts: {activeTask.attempts}/{activeTask.max_attempts}
               </Badge>
