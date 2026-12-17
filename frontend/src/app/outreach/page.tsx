@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  Building2,
   CheckCircle2,
   Clock,
   Linkedin,
@@ -13,7 +14,13 @@ import {
   SlidersHorizontal,
   Users,
 } from "lucide-react";
-import { api, ContactItem, OutreachLimits } from "@/lib/api";
+import {
+  api,
+  ContactItem,
+  DiscoveryQueueItem,
+  DiscoverySettings,
+  OutreachLimits,
+} from "@/lib/api";
 import { useApp } from "@/components/providers/AppProviders";
 import {
   Badge,
@@ -37,6 +44,15 @@ const DEFAULT_LIMITS: OutreachLimits = {
   emails_sent_today: 0,
 };
 
+const DEFAULT_DISCOVERY: DiscoverySettings = {
+  max_contacts_per_company: 15,
+  hiring_managers_target: 5,
+  recruiters_target: 5,
+  employees_target: 5,
+  discovery_instructions:
+    "Find up to 15 relevant contacts per company: 5 Hiring Managers / Team Leaders, 5 Recruiters / TA, and 5 Employees on the target team.",
+};
+
 const ROLE_TABS = [
   { key: "", label: "All Contacts" },
   { key: "hiring_manager", label: "Hiring Managers" },
@@ -47,6 +63,9 @@ const ROLE_TABS = [
 export default function OutreachPage() {
   const { toast } = useApp();
   const [contacts, setContacts] = useState<ContactItem[]>([]);
+  const [discoveryQueue, setDiscoveryQueue] = useState<DiscoveryQueueItem[]>([]);
+  const [discoverySettings, setDiscoverySettings] =
+    useState<DiscoverySettings>(DEFAULT_DISCOVERY);
   const [loading, setLoading] = useState(true);
   const [roleFilter, setRoleFilter] = useState("");
   const [activeContact, setActiveContact] = useState<ContactItem | null>(null);
@@ -63,12 +82,16 @@ export default function OutreachPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [c, l] = await Promise.all([
+      const [c, l, dq, ds] = await Promise.all([
         api.listContacts(roleFilter || undefined),
         api.getOutreachLimits(),
+        api.listDiscoveryQueue(),
+        api.getDiscoverySettings(),
       ]);
       setContacts(c);
       setLimits(l);
+      setDiscoveryQueue(dq);
+      setDiscoverySettings(ds);
       setActiveContact((prev) => (prev ? c.find((x) => x.id === prev.id) || prev : null));
     } catch {
       // backend offline
@@ -92,7 +115,14 @@ export default function OutreachPage() {
       outreach_paused: limits.outreach_paused,
     });
     setLimits(updated);
-    toast("Outreach safety limits updated");
+    toast("Daily outreach safety limits updated");
+  };
+
+  const handleSaveDiscoverySettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated = await api.updateDiscoverySettings(discoverySettings);
+    setDiscoverySettings(updated);
+    toast("Discovery limits & OpenBot instructions saved");
   };
 
   const handleTogglePause = async () => {
@@ -115,10 +145,11 @@ export default function OutreachPage() {
     e.preventDefault();
     if (!discoverCompany.trim()) return;
     await api.triggerContactDiscovery(discoverCompany.trim());
-    toast(`Contact discovery queued for ${discoverCompany.trim()}`, {
-      description: "OpenBot will find Hiring Managers, Recruiters/TA, and Employees.",
+    toast(`Queued ${discoverCompany.trim()} for contact discovery`, {
+      description: `Target: ${discoverySettings.max_contacts_per_company} contacts (${discoverySettings.hiring_managers_target} HM / ${discoverySettings.recruiters_target} Recruiter / ${discoverySettings.employees_target} Employee).`,
     });
     setDiscoverCompany("");
+    await loadAll();
   };
 
   const handleDraftMessage = async (autoApprove: boolean) => {
@@ -165,6 +196,13 @@ export default function OutreachPage() {
     },
   ];
 
+  const queueStatusVariant = (status: string) => {
+    if (status === "completed") return "success";
+    if (status === "failed" || status === "dead_letter") return "danger";
+    if (status === "claimed" || status === "running") return "warning";
+    return "info";
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -173,7 +211,7 @@ export default function OutreachPage() {
             Dripify-Style Outreach
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            Coordinate LinkedIn &amp; email sequences with strict daily safety caps and automatic reply halting.
+            Queue companies for contact discovery, configure OpenBot limits, and track LinkedIn/Email sequences.
           </p>
         </div>
 
@@ -199,7 +237,7 @@ export default function OutreachPage() {
           </Button>
           <Button size="sm" variant="secondary" onClick={() => setSettingsOpen(true)}>
             <SlidersHorizontal className="h-4 w-4" />
-            Limits &amp; Discovery
+            Limits &amp; Agent Rules
           </Button>
         </div>
       </div>
@@ -230,6 +268,60 @@ export default function OutreachPage() {
         })}
       </div>
 
+      {/* Visible Contact Discovery Queue + Inline Add Company */}
+      <Card className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-primary" />
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">
+                Contact Discovery Queue ({discoveryQueue.length})
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Target per company: {discoverySettings.max_contacts_per_company} contacts (
+                {discoverySettings.hiring_managers_target} HM · {discoverySettings.recruiters_target}{" "}
+                Recruiter · {discoverySettings.employees_target} Employee)
+              </p>
+            </div>
+          </div>
+          <form onSubmit={handleDiscover} className="flex w-full gap-2 sm:w-auto">
+            <input
+              value={discoverCompany}
+              onChange={(e) => setDiscoverCompany(e.target.value)}
+              placeholder="Add company to discovery queue..."
+              className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground focus:border-primary focus:outline-none sm:w-64"
+            />
+            <Button type="submit" size="sm">
+              <Search className="h-3.5 w-3.5" />
+              Queue Company
+            </Button>
+          </form>
+        </div>
+
+        {discoveryQueue.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-4 text-center text-xs text-muted-foreground">
+            No companies queued for discovery yet. Type a company name above to queue OpenBot.
+          </p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {discoveryQueue.map((item) => (
+              <div
+                key={item.task_id}
+                className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-xs"
+              >
+                <span className="font-medium text-foreground">{item.company_name}</span>
+                <Badge variant={queueStatusVariant(item.status)}>{item.status}</Badge>
+                {item.contacts_saved !== null && (
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    +{item.contacts_saved}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
       {/* Role Category Filter Tabs */}
       <div className="flex flex-wrap gap-1.5">
         {ROLE_TABS.map((tab) => (
@@ -258,13 +350,7 @@ export default function OutreachPage() {
         <EmptyState
           icon={<Users className="h-5 w-5" />}
           title="No contacts discovered yet"
-          description="Trigger OpenBot Contact Discovery for a target company to find Hiring Managers, Recruiters/TA, and Employees."
-          action={
-            <Button size="sm" onClick={() => setSettingsOpen(true)}>
-              <Search className="h-4 w-4" />
-              Trigger Contact Discovery
-            </Button>
-          }
+          description="Queue a company above and let OpenBot discover Hiring Managers, Recruiters/TA, and Employees."
         />
       ) : (
         <Card className="overflow-x-auto p-0">
@@ -317,36 +403,113 @@ export default function OutreachPage() {
         </Card>
       )}
 
-      {/* Safety Limits & Discovery Drawer */}
+      {/* Safety Limits & Discovery Agent Rules Drawer */}
       <Drawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        title="Outreach Safety Limits & Discovery"
-        subtitle="Configure OpenBot daily rate limits and trigger company contact discovery."
+        title="Outreach Limits & OpenBot Discovery Rules"
+        subtitle="Configure per-company contact targets, agent instructions, and daily platform caps."
       >
         <div className="space-y-6">
-          <form onSubmit={handleDiscover} className="space-y-3 rounded-xl border border-border bg-muted/30 p-4">
-            <h4 className="text-sm font-semibold text-foreground">
-              Trigger OpenBot Contact Discovery
-            </h4>
-            <p className="text-xs text-muted-foreground">
-              Finds Hiring Managers, Recruiters/TA, and Employees at a target company.
-            </p>
-            <div className="flex gap-2">
-              <input
-                value={discoverCompany}
-                onChange={(e) => setDiscoverCompany(e.target.value)}
-                placeholder="Company name (e.g., Stripe, Acme AI)..."
-                className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
-              />
-              <Button type="submit" size="sm">
-                Queue
-              </Button>
+          <form
+            onSubmit={handleSaveDiscoverySettings}
+            className="space-y-4 rounded-xl border border-border bg-muted/25 p-4"
+          >
+            <div>
+              <h4 className="text-sm font-semibold text-foreground">
+                Contact Discovery Limits &amp; Agent Instructions
+              </h4>
+              <p className="text-xs text-muted-foreground">
+                Passed directly into every OpenBot contact discovery task.
+              </p>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1 text-xs text-muted-foreground">
+                <span>Max Contacts / Company</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={discoverySettings.max_contacts_per_company}
+                  onChange={(e) =>
+                    setDiscoverySettings({
+                      ...discoverySettings,
+                      max_contacts_per_company: Number(e.target.value),
+                    })
+                  }
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                />
+              </label>
+              <label className="space-y-1 text-xs text-muted-foreground">
+                <span>Hiring Managers Target</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={25}
+                  value={discoverySettings.hiring_managers_target}
+                  onChange={(e) =>
+                    setDiscoverySettings({
+                      ...discoverySettings,
+                      hiring_managers_target: Number(e.target.value),
+                    })
+                  }
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                />
+              </label>
+              <label className="space-y-1 text-xs text-muted-foreground">
+                <span>Recruiters / TA Target</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={25}
+                  value={discoverySettings.recruiters_target}
+                  onChange={(e) =>
+                    setDiscoverySettings({
+                      ...discoverySettings,
+                      recruiters_target: Number(e.target.value),
+                    })
+                  }
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                />
+              </label>
+              <label className="space-y-1 text-xs text-muted-foreground">
+                <span>Employees Target</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={25}
+                  value={discoverySettings.employees_target}
+                  onChange={(e) =>
+                    setDiscoverySettings({
+                      ...discoverySettings,
+                      employees_target: Number(e.target.value),
+                    })
+                  }
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                />
+              </label>
+            </div>
+            <label className="block space-y-1 text-xs text-muted-foreground">
+              <span>Custom Instructions for OpenBot</span>
+              <textarea
+                rows={4}
+                value={discoverySettings.discovery_instructions}
+                onChange={(e) =>
+                  setDiscoverySettings({
+                    ...discoverySettings,
+                    discovery_instructions: e.target.value,
+                  })
+                }
+                className="w-full rounded-lg border border-border bg-background p-2.5 text-xs leading-relaxed text-foreground"
+              />
+            </label>
+            <Button type="submit" className="w-full">
+              Save Discovery Rules
+            </Button>
           </form>
 
           <form onSubmit={handleSaveLimits} className="space-y-4">
-            <h4 className="text-sm font-semibold text-foreground">Daily Platform Caps</h4>
+            <h4 className="text-sm font-semibold text-foreground">Daily Platform Send Caps</h4>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="space-y-1 text-xs text-muted-foreground">
                 <span>LI Connects / Day</span>
@@ -400,8 +563,8 @@ export default function OutreachPage() {
                 />
               </label>
             </div>
-            <Button type="submit" className="w-full">
-              Save Safety Limits
+            <Button type="submit" variant="secondary" className="w-full">
+              Save Daily Send Caps
             </Button>
           </form>
         </div>
@@ -424,7 +587,6 @@ export default function OutreachPage() {
               {activeContact.email && <Badge>{activeContact.email}</Badge>}
             </div>
 
-            {/* Vertical Connected Step Timeline */}
             <div className="space-y-3">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Sequence Timeline
@@ -436,7 +598,10 @@ export default function OutreachPage() {
               ) : (
                 <div className="relative space-y-4 border-l-2 border-border pl-5">
                   {activeContact.messages.map((m) => (
-                    <div key={m.id} className="relative rounded-xl border border-border bg-muted/30 p-3.5 text-xs">
+                    <div
+                      key={m.id}
+                      className="relative rounded-xl border border-border bg-muted/30 p-3.5 text-xs"
+                    >
                       <span
                         className={`absolute -left-[27px] top-4 h-3 w-3 rounded-full border-2 border-card ${
                           m.status === "sent" || m.status === "replied"

@@ -66,6 +66,11 @@ class JobStatusUpdate(BaseModel):
     )
 
 
+class JobNotFoundRequest(BaseModel):
+    reason: str = "Job posting not found (404 / expired / closed)"
+    task_id: uuid.UUID | None = None
+
+
 class CompanyRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -272,6 +277,7 @@ class QAEntryCreate(BaseModel):
 
 
 class QAEntryUpdate(BaseModel):
+    question_raw: str | None = None
     answer_text: str
     status: str = "verified"
 
@@ -383,6 +389,24 @@ class OutreachLimitsUpdate(BaseModel):
     work_hours_start: str = "09:00"
     work_hours_end: str = "18:00"
     outreach_paused: bool = False
+
+
+class DiscoverySettingsUpdate(BaseModel):
+    max_contacts_per_company: int = Field(default=15, ge=1, le=50)
+    hiring_managers_target: int = Field(default=5, ge=0, le=25)
+    recruiters_target: int = Field(default=5, ge=0, le=25)
+    employees_target: int = Field(default=5, ge=0, le=25)
+    discovery_instructions: str = ""
+
+
+class DiscoveryQueueItem(BaseModel):
+    task_id: uuid.UUID
+    company_name: str
+    status: str
+    contacts_saved: int | None = None
+    error_message: str | None = None
+    created_at: datetime
+    updated_at: datetime
 
 
 class InboxEventItem(BaseModel):

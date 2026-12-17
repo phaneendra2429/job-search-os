@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import { api, JobImportResult, JobItem } from "@/lib/api";
@@ -141,6 +142,18 @@ export default function JobBoardPage() {
     await loadJobs();
   };
 
+  const handleDeleteJob = async (jobId: string) => {
+    await api.deleteJob(jobId);
+    if (activeJob?.id === jobId) setActiveJob(null);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(jobId);
+      return next;
+    });
+    toast("Job deleted", { type: "info" });
+    await loadJobs();
+  };
+
   return (
     <div className="space-y-5 pb-16">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -240,6 +253,7 @@ export default function JobBoardPage() {
                 <th className="px-4 py-3">Portal</th>
                 <th className="px-4 py-3">AI Score</th>
                 <th className="px-4 py-3">Status</th>
+                <th className="w-12 px-4 py-3 text-right">Del</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -291,6 +305,18 @@ export default function JobBoardPage() {
                     >
                       {job.status}
                     </Badge>
+                  </td>
+                  <td
+                    className="px-4 py-3 text-right"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      onClick={() => handleDeleteJob(job.id)}
+                      aria-label="Delete job"
+                      className="cursor-pointer rounded-md p-1.5 text-muted-foreground hover:bg-rose-500/15 hover:text-rose-500"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -384,6 +410,14 @@ export default function JobBoardPage() {
                 Open Posting <ExternalLink className="h-3.5 w-3.5" />
               </a>
               <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => handleDeleteJob(activeJob.id)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </Button>
                 <Button
                   size="sm"
                   variant="secondary"

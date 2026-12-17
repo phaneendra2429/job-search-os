@@ -8,14 +8,13 @@
    - Task payload contains `job_id`, `raw_url`, `canonical_url`, and `source_portal`.
    - Note: Duplicate URLs have already been stripped by the FastAPI backend on import.
 2. Open `payload.canonical_url` using OpenBot's browser or web fetch tools.
-3. Extract clean, structured fields from the job posting:
-   - `title`: Job title
-   - `company_name`: Hiring company name
-   - `company_domain` (optional): Root domain if visible
-   - `location` (optional): City/state or Remote/Hybrid
-   - `salary_range` (optional): Compensation range if listed
-   - `jd_text`: Full job description text (responsibilities, requirements, qualifications)
-4. Send a heartbeat (`POST /api/tasks/{task_id}/heartbeat`) if page loading takes longer than 60 seconds.
-5. Submit extracted data via `JobSearchAPIClient.submit_job_extraction(...)` (`POST /api/jobs/{job_id}/extracted`), passing `task_id`.
-   - FastAPI atomically updates the `jobs` row, upserts `companies`, marks `extract_jd` complete, and **automatically enqueues** an `evaluate_job` task for Skill 02.
-6. If the posting is expired/404 or unreadable, call `fail_task(task_id, error_message, retryable=False)`.
+3. **Not-Found / Expired / Closed Verification Rule:**
+   - If the posting returns HTTP `404` / `410`, redirects to a generic careers page with no open role, or explicitly says the position is closed/filled/expired, call:
+     `JobSearchAPIClient.mark_job_not_found(job_id, reason="...", task_id=task_id)` (`POST /api/jobs/{job_id}/not-found`).
+   - FastAPI immediately **hard-deletes** the dead job row from PostgreSQL and records an audit summary on the completed task so dead postings never clutter the Job Board.
+4. For active postings, extract clean, structured fields:
+   - `title`, `company_name`, `company_domain` (optional), `location` (optional), `salary_range` (optional), and full `jd_text`.
+5. Send a heartbeat (`POST /api/tasks/{task_id}/heartbeat`) if page loading takes longer than 60 seconds.
+6. Submit extracted data via `JobSearchAPIClient.submit_job_extraction(...)` (`POST /api/jobs/{job_id}/extracted`), passing `task_id`.
+   - FastAPI updates `jobs`, upserts `companies`, completes `extract_jd`, and automatically enqueues `evaluate_job`.
+7. Only call `fail_task(task_id, error_message, retryable=True)` for transient network/timeout errors where the posting status could not be verified.

@@ -16,6 +16,7 @@ from app.schemas.dto import (
     JobExtractionSubmit,
     JobImportRequest,
     JobImportResponse,
+    JobNotFoundRequest,
     JobRead,
     JobStatusUpdate,
 )
@@ -308,6 +309,50 @@ async def toggle_target_company(
     await db.commit()
     await db.refresh(company)
     return CompanyRead.model_validate(company)
+
+
+@router.post("/{job_id}/not-found")
+async def mark_job_not_found(
+    job_id: uuid.UUID,
+    payload: JobNotFoundRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, object]:
+    """Hard-delete a verified not-found/expired/closed job and complete its OpenBot task with an audit log."""
+    job = await db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    canonical_url = job.canonical_url
+    await db.delete(job)
+
+    if payload.task_id:
+        await complete_task(
+            db,
+            task_id=payload.task_id,
+            result_payload={
+                "deleted": True,
+                "job_id": str(job_id),
+                "canonical_url": canonical_url,
+                "reason": payload.reason,
+            },
+        )
+    else:
+        await db.commit()
+
+    return {"deleted": True, "job_id": str(job_id), "reason": payload.reason}
+
+
+@router.delete("/{job_id}")
+async def delete_job(
+    job_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, bool]:
+    job = await db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    await db.delete(job)
+    await db.commit()
+    return {"deleted": True}
 
 
 @router.get("/{job_id}", response_model=JobRead)

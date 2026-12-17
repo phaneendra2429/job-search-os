@@ -98,8 +98,24 @@ class JobSearchAPIClient:
     def get_outreach_limits(self) -> dict[str, Any]:
         return self._request("GET", "/api/outreach/limits")
 
+    def get_discovery_settings(self) -> dict[str, Any]:
+        return self._request("GET", "/api/outreach/discovery-settings")
+
     def get_job(self, job_id: str) -> dict[str, Any]:
         return self._request("GET", f"/api/jobs/{job_id}")
+
+    def mark_job_not_found(
+        self,
+        job_id: str,
+        *,
+        reason: str = "Job posting not found (404 / expired / closed)",
+        task_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/api/jobs/{job_id}/not-found",
+            {"reason": reason, "task_id": task_id},
+        )
 
     def submit_job_extraction(
         self,

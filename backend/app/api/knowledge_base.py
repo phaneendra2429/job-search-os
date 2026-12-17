@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -16,6 +16,7 @@ from app.schemas.dto import (
     QAEntryRead,
     QAEntryUpdate,
 )
+from app.services.resume_parser import parse_resume_to_profile_entries
 from app.services.task_queue import enqueue_task
 from app.services.url_dedup import normalize_question
 
@@ -80,6 +81,40 @@ async def delete_profile_entry(
     return {"deleted": True}
 
 
+@router.post("/profile/import-resume", response_model=list[ProfileEntryRead])
+async def import_resume_to_profile(
+    file: UploadFile = File(...),
+    replace_existing: bool = Form(default=False),
+    db: AsyncSession = Depends(get_db),
+) -> list[ProfileEntryRead]:
+    """Upload a .pdf or .docx resume and extract sections immediately into Master Profile entries."""
+    filename = file.filename or "resume.pdf"
+    content = await file.read()
+    try:
+        parsed_entries = parse_resume_to_profile_entries(filename, content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if replace_existing:
+        await db.execute(delete(ProfileEntry))
+
+    created: list[ProfileEntry] = []
+    for item in parsed_entries:
+        row = ProfileEntry(
+            section=item["section"],
+            title=item["title"],
+            content_json=item["content_json"],
+            verified=item.get("verified", True),
+        )
+        db.add(row)
+        created.append(row)
+
+    await db.commit()
+    for row in created:
+        await db.refresh(row)
+    return [ProfileEntryRead.model_validate(r) for r in created]
+
+
 @router.get("/qa", response_model=list[QAEntryRead])
 async def list_qa_entries(
     status: str | None = Query(default=None),
@@ -129,10 +164,13 @@ async def approve_qa_entry(
     payload: QAEntryUpdate,
     db: AsyncSession = Depends(get_db),
 ) -> QAEntryRead:
-    """Verify an unknown question answer; auto-resumes paused application when all questions are resolved."""
+    """Verify or edit a Q&A entry; auto-resumes paused application when all questions are resolved."""
     entry = await db.get(QAEntry, qa_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="Q&A entry not found")
+    if payload.question_raw is not None and payload.question_raw.strip():
+        entry.question_raw = payload.question_raw.strip()
+        entry.question_normalized = normalize_question(entry.question_raw)
     entry.answer_text = payload.answer_text
     entry.status = payload.status
     await db.flush()
@@ -166,3 +204,25 @@ async def approve_qa_entry(
     await db.commit()
     await db.refresh(entry)
     return QAEntryRead.model_validate(entry)
+
+
+@router.put("/qa/{qa_id}", response_model=QAEntryRead)
+async def edit_qa_entry(
+    qa_id: uuid.UUID,
+    payload: QAEntryUpdate,
+    db: AsyncSession = Depends(get_db),
+) -> QAEntryRead:
+    return await approve_qa_entry(qa_id=qa_id, payload=payload, db=db)
+
+
+@router.delete("/qa/{qa_id}")
+async def delete_qa_entry(
+    qa_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, bool]:
+    entry = await db.get(QAEntry, qa_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Q&A entry not found")
+    await db.delete(entry)
+    await db.commit()
+    return {"deleted": True}

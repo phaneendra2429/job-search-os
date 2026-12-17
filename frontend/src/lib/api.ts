@@ -143,6 +143,24 @@ export interface OutreachLimits {
   can_send_email?: boolean;
 }
 
+export interface DiscoverySettings {
+  max_contacts_per_company: number;
+  hiring_managers_target: number;
+  recruiters_target: number;
+  employees_target: number;
+  discovery_instructions: string;
+}
+
+export interface DiscoveryQueueItem {
+  task_id: string;
+  company_name: string;
+  status: string;
+  contacts_saved: number | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ProfileEntry {
   id: string;
   section: string;
@@ -211,6 +229,10 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ status }),
     }),
+  deleteJob: (job_id: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/jobs/${job_id}`, {
+      method: "DELETE",
+    }),
   importJobs: (urls: string[], source_portal?: string) =>
     apiFetch<JobImportResult>("/api/jobs/import", {
       method: "POST",
@@ -257,7 +279,28 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(limits),
     }),
+  getDiscoverySettings: () => apiFetch<DiscoverySettings>("/api/outreach/discovery-settings"),
+  updateDiscoverySettings: (settings: DiscoverySettings) =>
+    apiFetch<DiscoverySettings>("/api/outreach/discovery-settings", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    }),
+  listDiscoveryQueue: () => apiFetch<DiscoveryQueueItem[]>("/api/outreach/discovery-queue"),
   listProfile: () => apiFetch<ProfileEntry[]>("/api/knowledge-base/profile"),
+  importResumeProfile: async (file: File, replaceExisting: boolean) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("replace_existing", String(replaceExisting));
+    const res = await fetch(`${API_BASE_URL}/api/knowledge-base/profile/import-resume`, {
+      method: "POST",
+      body: form,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || `Upload failed (${res.status})`);
+    }
+    return res.json() as Promise<ProfileEntry[]>;
+  },
   createProfileEntry: (entry: {
     section: string;
     title: string;
@@ -295,6 +338,15 @@ export const api = {
     apiFetch<QAEntry>(`/api/knowledge-base/qa/${id}`, {
       method: "PATCH",
       body: JSON.stringify({ answer_text, status: "verified" }),
+    }),
+  updateQA: (id: string, question_raw: string, answer_text: string) =>
+    apiFetch<QAEntry>(`/api/knowledge-base/qa/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ question_raw, answer_text, status: "verified" }),
+    }),
+  deleteQA: (id: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/knowledge-base/qa/${id}`, {
+      method: "DELETE",
     }),
   listTasks: (status?: string) =>
     apiFetch<AgentTask[]>(`/api/tasks${status ? `?status=${encodeURIComponent(status)}` : ""}`),

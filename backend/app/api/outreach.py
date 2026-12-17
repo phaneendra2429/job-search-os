@@ -9,13 +9,15 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.models.entities import Company, Contact, Job, OutreachMessage, SystemSetting
+from app.models.entities import AgentTask, Company, Contact, Job, OutreachMessage, SystemSetting
 from app.schemas.dto import (
     ContactDetailRead,
     ContactDiscoverySubmit,
     ContactDiscoveryTrigger,
     ContactRead,
     ContactReplyRequest,
+    DiscoveryQueueItem,
+    DiscoverySettingsUpdate,
     OutreachLimitsUpdate,
     OutreachMessageCreate,
     OutreachMessageRead,
@@ -137,12 +139,84 @@ async def list_contacts(
     return results
 
 
+DEFAULT_DISCOVERY_SETTINGS: dict[str, Any] = {
+    "max_contacts_per_company": 15,
+    "hiring_managers_target": 5,
+    "recruiters_target": 5,
+    "employees_target": 5,
+    "discovery_instructions": (
+        "Find up to 15 relevant contacts per company: 5 Hiring Managers / Team Leaders, "
+        "5 Recruiters / TA, and 5 Employees on the target team. Prioritize active LinkedIn "
+        "profiles matching the role domain and location, and avoid duplicates."
+    ),
+}
+
+
+async def _get_discovery_settings_dict(db: AsyncSession) -> dict[str, Any]:
+    setting = await db.get(SystemSetting, "discovery_settings")
+    if setting is None:
+        return dict(DEFAULT_DISCOVERY_SETTINGS)
+    return {**DEFAULT_DISCOVERY_SETTINGS, **setting.value}
+
+
+@router.get("/discovery-settings")
+async def get_discovery_settings(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    return await _get_discovery_settings_dict(db)
+
+
+@router.put("/discovery-settings")
+async def update_discovery_settings(
+    payload: DiscoverySettingsUpdate,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    setting = await db.get(SystemSetting, "discovery_settings")
+    data = payload.model_dump()
+    if setting is None:
+        setting = SystemSetting(key="discovery_settings", value=data)
+        db.add(setting)
+    else:
+        setting.value = data
+    await db.commit()
+    return await _get_discovery_settings_dict(db)
+
+
+@router.get("/discovery-queue", response_model=list[DiscoveryQueueItem])
+async def list_discovery_queue(
+    limit: int = Query(default=30, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+) -> list[DiscoveryQueueItem]:
+    rows = (
+        await db.execute(
+            select(AgentTask)
+            .where(AgentTask.task_type == "discover_contacts")
+            .order_by(AgentTask.created_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    items: list[DiscoveryQueueItem] = []
+    for t in rows:
+        payload = t.payload or {}
+        res = t.result or {}
+        items.append(
+            DiscoveryQueueItem(
+                task_id=t.id,
+                company_name=str(payload.get("company_name") or "Unknown Company"),
+                status=t.status,
+                contacts_saved=res.get("contacts_saved") if isinstance(res, dict) else None,
+                error_message=t.error_message,
+                created_at=t.created_at,
+                updated_at=t.updated_at,
+            )
+        )
+    return items
+
+
 @router.post("/contacts/discover")
 async def trigger_contact_discovery(
     payload: ContactDiscoveryTrigger,
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Queue a discover_contacts task for OpenBot for a target job or company."""
+    """Queue a discover_contacts task for OpenBot with configured per-company limits & instructions."""
     company_name = payload.company_name
     company_id: str | None = None
     if payload.job_id:
@@ -152,6 +226,8 @@ async def trigger_contact_discovery(
         company_name = company_name or job.company_name
         company_id = str(job.company_id) if job.company_id else None
 
+    discovery_cfg = await _get_discovery_settings_dict(db)
+
     task = await enqueue_task(
         db,
         skill_name="contact-discovery",
@@ -160,11 +236,18 @@ async def trigger_contact_discovery(
             "job_id": str(payload.job_id) if payload.job_id else None,
             "company_id": company_id,
             "company_name": company_name,
+            "discovery_limits": {
+                "max_contacts_per_company": discovery_cfg["max_contacts_per_company"],
+                "hiring_managers_target": discovery_cfg["hiring_managers_target"],
+                "recruiters_target": discovery_cfg["recruiters_target"],
+                "employees_target": discovery_cfg["employees_target"],
+            },
+            "discovery_instructions": discovery_cfg["discovery_instructions"],
         },
         priority=45,
     )
     await db.commit()
-    return {"task_id": str(task.id), "status": "queued"}
+    return {"task_id": str(task.id), "company_name": company_name, "status": "queued"}
 
 
 @router.post("/contacts/batch", response_model=list[ContactRead])
