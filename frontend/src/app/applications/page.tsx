@@ -80,6 +80,10 @@ export default function ApplicationsPage() {
     return "info";
   };
 
+  const canSubmitOrDeny = (app: ApplicationItem) =>
+    app.status === "awaiting_approval" ||
+    (!app.approval_granted && !["submitted", "rejected", "submitting"].includes(app.status));
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -198,18 +202,21 @@ export default function ApplicationsPage() {
                   <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                     {app.status === "rejected" ? (
                       <Badge variant="danger">Denied</Badge>
-                    ) : !app.approval_granted && app.status !== "submitted" ? (
+                    ) : canSubmitOrDeny(app) ? (
                       <div className="inline-flex items-center gap-1.5">
                         <Button size="sm" variant="danger" onClick={() => handleDeny(app.id)}>
                           <XCircle className="h-3.5 w-3.5" />
                           Deny
                         </Button>
-                        <Button size="sm" onClick={() => openApplication(app)}>
-                          Review &amp; Approve
+                        <Button size="sm" onClick={() => handleApprove(app.id)}>
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Approve &amp; Submit
                         </Button>
                       </div>
                     ) : (
-                      <Badge variant="success">Authorized</Badge>
+                      <Badge variant="success">
+                        {app.status === "submitted" ? "Submitted" : "Authorized"}
+                      </Badge>
                     )}
                   </td>
                 </tr>
@@ -237,7 +244,7 @@ export default function ApplicationsPage() {
                     <p className="py-6 text-center text-xs text-muted-foreground">Empty</p>
                   ) : (
                     colApps.map((app) => (
-                      <button
+                      <div
                         key={app.id}
                         onClick={() => openApplication(app)}
                         className="w-full cursor-pointer rounded-lg border border-border bg-card p-3 text-left shadow-xs transition-all hover:border-primary/50"
@@ -254,7 +261,31 @@ export default function ApplicationsPage() {
                             {app.documents.length} doc(s)
                           </span>
                         </div>
-                      </button>
+                        {canSubmitOrDeny(app) && (
+                          <div
+                            className="mt-2.5 flex items-center gap-1.5 border-t border-border pt-2.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <Button
+                              size="sm"
+                              className="flex-1 text-[11px]"
+                              onClick={() => handleApprove(app.id)}
+                            >
+                              <CheckCircle2 className="h-3 w-3" />
+                              Submit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              className="text-[11px]"
+                              onClick={() => handleDeny(app.id)}
+                            >
+                              <XCircle className="h-3 w-3" />
+                              Deny
+                            </Button>
+                          </div>
+                        )}
+                      </div>
                     ))
                   )}
                 </div>
@@ -279,20 +310,18 @@ export default function ApplicationsPage() {
                   ? "Submission already authorized."
                   : "Review resume & form fields before authorizing OpenBot to submit."}
               </span>
-              {!activeApp.approval_granted &&
-                activeApp.status !== "submitted" &&
-                activeApp.status !== "rejected" && (
-                  <div className="flex items-center gap-2">
-                    <Button variant="danger" onClick={() => handleDeny(activeApp.id)}>
-                      <XCircle className="h-4 w-4" />
-                      Deny
-                    </Button>
-                    <Button onClick={() => handleApprove(activeApp.id)}>
-                      <CheckCircle2 className="h-4 w-4" />
-                      Approve &amp; Submit
-                    </Button>
-                  </div>
-                )}
+              {canSubmitOrDeny(activeApp) && (
+                <div className="flex items-center gap-2">
+                  <Button variant="danger" onClick={() => handleDeny(activeApp.id)}>
+                    <XCircle className="h-4 w-4" />
+                    Deny
+                  </Button>
+                  <Button onClick={() => handleApprove(activeApp.id)}>
+                    <CheckCircle2 className="h-4 w-4" />
+                    Approve &amp; Submit
+                  </Button>
+                </div>
+              )}
             </div>
           )
         }

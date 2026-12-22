@@ -15,4 +15,5 @@
 2. **On `submit_application` (queued only after user clicks Approve & Submit in Portal):**
    - Submit the authorized form and capture confirmation details.
    - Call `mark_application_submitted(application_id, confirmation_id=..., notes=..., task_id=task_id)` (`POST /api/applications/{id}/submitted`).
+   - FastAPI automatically enqueues `discover_contacts` right after submission (prioritizing LinkedIn's **"Meet the hiring team"** section when the job is from LinkedIn).
 3. **CAPTCHA / Anti-Bot Rule:** Never attempt to bypass CAPTCHAs; pause the task and notify the user.

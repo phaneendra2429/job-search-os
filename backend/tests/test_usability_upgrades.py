@@ -228,3 +228,45 @@ async def test_job_cascade_delete_batch_delete_and_application_deny(client: Asyn
     assert batch_del.status_code == 200
     assert batch_del.json()["deleted_count"] == 2
     assert len((await client.get("/api/jobs")).json()) == 0
+
+
+@pytest.mark.asyncio
+async def test_submit_linkedin_job_auto_queues_hiring_team_contact_discovery(
+    client: AsyncClient,
+):
+    imp = await client.post(
+        "/api/jobs/import",
+        json={
+            "urls": ["https://www.linkedin.com/jobs/view/4012345678"],
+            "source_portal": "linkedin",
+        },
+    )
+    job_id = imp.json()["imported_jobs"][0]["id"]
+    await client.post("/api/jobs/select-batch", json={"job_ids": [job_id]})
+    app_id = (await client.get("/api/applications")).json()[0]["id"]
+
+    await client.post(f"/api/applications/{app_id}/approve")
+    sub_task = (
+        await client.post(
+            "/api/tasks/claim",
+            json={"worker_id": "openbot-li", "skills": ["application"]},
+        )
+    ).json()
+
+    sub_res = await client.post(
+        f"/api/applications/{app_id}/submitted",
+        json={"confirmation_id": "LI-999", "task_id": sub_task["id"]},
+    )
+    assert sub_res.status_code == 200
+
+    # Verify discover_contacts was auto-queued right after submission with LinkedIn hiring-team priority
+    disc_task = (
+        await client.post(
+            "/api/tasks/claim",
+            json={"worker_id": "openbot-li", "skills": ["contact-discovery"]},
+        )
+    ).json()
+    assert disc_task["task_type"] == "discover_contacts"
+    assert disc_task["payload"]["is_linkedin_job"] is True
+    assert disc_task["payload"]["priority_source"] == "linkedin_hiring_team"
+    assert disc_task["payload"]["discovery_limits"]["max_contacts_per_company"] == 15
