@@ -24,6 +24,9 @@ export interface ApplicationEventItem {
   summary: string;
   email_thread_id: string | null;
   occurred_at: string;
+  company_name?: string | null;
+  job_title?: string | null;
+  application_status?: string | null;
 }
 
 export interface JobEvaluation {
@@ -125,22 +128,140 @@ export interface ContactItem {
   email: string | null;
   outreach_status: string;
   messages: OutreachMessageItem[];
+  active_enrollment?: {
+    enrollment_id: string;
+    campaign_id: string;
+    campaign_name: string;
+    status: string;
+    current_node_id: string;
+    current_stage_label: string;
+    can_unenroll: boolean;
+  } | null;
   created_at: string;
 }
 
 export interface OutreachLimits {
   linkedin_daily_connection_cap: number;
   linkedin_daily_message_cap: number;
+  linkedin_daily_visit_cap?: number;
+  linkedin_daily_like_cap?: number;
+  linkedin_daily_endorse_cap?: number;
   email_daily_send_cap: number;
   work_hours_start: string;
   work_hours_end: string;
   outreach_paused: boolean;
   linkedin_connections_sent_today?: number;
   linkedin_messages_sent_today?: number;
+  linkedin_visits_today?: number;
+  linkedin_likes_today?: number;
+  linkedin_endorsements_today?: number;
   emails_sent_today?: number;
   can_send_linkedin_connection?: boolean;
   can_send_linkedin_message?: boolean;
+  can_visit_linkedin_profile?: boolean;
+  can_like_linkedin_post?: boolean;
+  can_endorse_linkedin_skill?: boolean;
   can_send_email?: boolean;
+}
+
+export interface CampaignStats {
+  total_enrolled: number;
+  active: number;
+  connected: number;
+  paused_replied: number;
+  completed: number;
+}
+
+export interface CampaignWorkflowNode {
+  id: string;
+  type?: string;
+  position: { x: number; y: number };
+  data: {
+    nodeType: string;
+    label: string;
+    delay_value?: number;
+    delay_unit?: string;
+    timeout_days?: number;
+    message_template?: string;
+  };
+}
+
+export interface CampaignWorkflowEdge {
+  id: string;
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
+  label?: string;
+}
+
+export interface CampaignItem {
+  id: string;
+  role_category: string;
+  name: string;
+  description: string;
+  is_active: boolean;
+  auto_enroll: boolean;
+  workflow_json: {
+    nodes: CampaignWorkflowNode[];
+    edges: CampaignWorkflowEdge[];
+  };
+  stats: CampaignStats;
+  updated_at: string;
+}
+
+export interface CampaignStageAnalytics {
+  node_id: string;
+  label: string;
+  node_type: string;
+  passed_through: number;
+  currently_at: number;
+  paused_here: number;
+}
+
+export interface CampaignAnalyticsOverview {
+  totals: CampaignStats;
+  campaigns: {
+    id: string;
+    role_category: string;
+    name: string;
+    is_active: boolean;
+    auto_enroll: boolean;
+    stats: CampaignStats;
+    stages: CampaignStageAnalytics[];
+  }[];
+}
+
+export interface StageContactItem {
+  enrollment_id: string;
+  contact_id: string;
+  full_name: string;
+  title: string | null;
+  company_name: string | null;
+  linkedin_url: string | null;
+  status: string;
+  current_node_id: string;
+  is_current_stage: boolean;
+  connected_at: string | null;
+  next_action_at: string | null;
+  passed_at?: string | null;
+}
+
+export interface DiscoverySettings {
+  max_contacts_per_company: number;
+  hiring_managers_target: number;
+  recruiters_target: number;
+  employees_target: number;
+  discovery_instructions: string;
+}
+
+export interface DiscoveryQueueItem {
+  task_id: string;
+  company_name: string;
+  status: string;
+  contacts_saved: number | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ProfileEntry {
@@ -177,11 +298,30 @@ export interface AgentTask {
   updated_at: string;
 }
 
+export type JobSearchEnv = "prod" | "test";
+
+let currentEnv: JobSearchEnv = "prod";
+
+export function setActiveEnv(env: JobSearchEnv) {
+  currentEnv = env === "test" ? "test" : "prod";
+}
+
+export function getActiveEnv(): JobSearchEnv {
+  if (typeof window !== "undefined") {
+    const saved = window.localStorage.getItem("jobsearch-env");
+    if (saved === "test" || saved === "prod") {
+      currentEnv = saved;
+    }
+  }
+  return currentEnv;
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      "X-JobSearch-Env": getActiveEnv(),
       ...(init?.headers || {}),
     },
     cache: "no-store",
@@ -194,7 +334,13 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => apiFetch<{ status: string; database: string; version: string }>("/health"),
+  health: () =>
+    apiFetch<{ status: string; env?: string; database: string; version: string }>("/health"),
+  resetTestDb: () =>
+    apiFetch<{ jobs: number; applications: number; contacts: number; events: number }>(
+      "/api/dev/reset-test-db",
+      { method: "POST" }
+    ),
   overview: () => apiFetch<DashboardOverview>("/api/dashboard/overview"),
   listJobs: (params?: JobListParams) => {
     const query = new URLSearchParams();
@@ -211,6 +357,15 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ status }),
     }),
+  deleteJob: (job_id: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/jobs/${job_id}`, {
+      method: "DELETE",
+    }),
+  deleteJobsBatch: (job_ids: string[]) =>
+    apiFetch<{ deleted_count: number }>("/api/jobs/delete-batch", {
+      method: "POST",
+      body: JSON.stringify({ job_ids }),
+    }),
   importJobs: (urls: string[], source_portal?: string) =>
     apiFetch<JobImportResult>("/api/jobs/import", {
       method: "POST",
@@ -225,7 +380,15 @@ export const api = {
     apiFetch<ApplicationItem[]>(`/api/applications${status ? `?status=${encodeURIComponent(status)}` : ""}`),
   approveApplication: (id: string) =>
     apiFetch<ApplicationItem>(`/api/applications/${id}/approve`, { method: "POST" }),
-  documentDownloadUrl: (docId: string) => `${API_BASE_URL}/api/documents/${docId}/download`,
+  denyApplication: (id: string, reason = "Denied by user in Portal") =>
+    apiFetch<ApplicationItem>(`/api/applications/${id}/deny`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  documentDownloadUrl: (docId: string) =>
+    `${API_BASE_URL}/api/documents/${docId}/download?env=${getActiveEnv()}`,
+  documentPreviewUrl: (docId: string) =>
+    `${API_BASE_URL}/api/documents/${docId}/preview?env=${getActiveEnv()}`,
   listContacts: (role_category?: string) =>
     apiFetch<ContactItem[]>(
       `/api/outreach/contacts${role_category ? `?role_category=${encodeURIComponent(role_category)}` : ""}`
@@ -257,7 +420,31 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(limits),
     }),
+  getDiscoverySettings: () => apiFetch<DiscoverySettings>("/api/outreach/discovery-settings"),
+  updateDiscoverySettings: (settings: DiscoverySettings) =>
+    apiFetch<DiscoverySettings>("/api/outreach/discovery-settings", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    }),
+  listDiscoveryQueue: () => apiFetch<DiscoveryQueueItem[]>("/api/outreach/discovery-queue"),
   listProfile: () => apiFetch<ProfileEntry[]>("/api/knowledge-base/profile"),
+  importResumeProfile: async (file: File, replaceExisting: boolean) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("replace_existing", String(replaceExisting));
+    const res = await fetch(`${API_BASE_URL}/api/knowledge-base/profile/import-resume`, {
+      method: "POST",
+      headers: {
+        "X-JobSearch-Env": getActiveEnv(),
+      },
+      body: form,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || `Upload failed (${res.status})`);
+    }
+    return res.json() as Promise<ProfileEntry[]>;
+  },
   createProfileEntry: (entry: {
     section: string;
     title: string;
@@ -296,6 +483,15 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ answer_text, status: "verified" }),
     }),
+  updateQA: (id: string, question_raw: string, answer_text: string) =>
+    apiFetch<QAEntry>(`/api/knowledge-base/qa/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ question_raw, answer_text, status: "verified" }),
+    }),
+  deleteQA: (id: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/knowledge-base/qa/${id}`, {
+      method: "DELETE",
+    }),
   listTasks: (status?: string) =>
     apiFetch<AgentTask[]>(`/api/tasks${status ? `?status=${encodeURIComponent(status)}` : ""}`),
   retryTask: (id: string) =>
@@ -310,6 +506,57 @@ export const api = {
     ),
   triggerInboxSync: () =>
     apiFetch<{ task_id: string; status: string }>("/api/inbox/sync/trigger", {
+      method: "POST",
+    }),
+  listCampaigns: () => apiFetch<CampaignItem[]>("/api/campaigns"),
+  updateCampaign: (
+    id: string,
+    payload: {
+      name?: string;
+      description?: string;
+      is_active?: boolean;
+      auto_enroll?: boolean;
+      workflow_json?: { nodes: CampaignWorkflowNode[]; edges: CampaignWorkflowEdge[] };
+    }
+  ) =>
+    apiFetch<CampaignItem>(`/api/campaigns/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  resetCampaignWorkflow: (id: string) =>
+    apiFetch<CampaignItem>(`/api/campaigns/${id}/reset-workflow`, { method: "POST" }),
+  campaignsAnalytics: () =>
+    apiFetch<CampaignAnalyticsOverview>("/api/campaigns/analytics/overview"),
+  listStageContacts: (campaignId: string, nodeId: string) =>
+    apiFetch<StageContactItem[]>(`/api/campaigns/${campaignId}/stages/${nodeId}/contacts`),
+  enrollContactsInCampaigns: (contact_ids: string[]) =>
+    apiFetch<{ enrolled: number }>("/api/campaigns/enroll", {
+      method: "POST",
+      body: JSON.stringify({ contact_ids }),
+    }),
+  pauseEnrollment: (enrollmentId: string) =>
+    apiFetch<{ status: string }>(`/api/campaigns/enrollments/${enrollmentId}/pause`, {
+      method: "POST",
+    }),
+  resumeEnrollment: (enrollmentId: string) =>
+    apiFetch<{ status: string }>(`/api/campaigns/enrollments/${enrollmentId}/resume`, {
+      method: "POST",
+    }),
+  unenrollEnrollment: (enrollmentId: string) =>
+    apiFetch<{ unenrolled: boolean }>(`/api/campaigns/enrollments/${enrollmentId}`, {
+      method: "DELETE",
+    }),
+  deleteContact: (contactId: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/outreach/contacts/${contactId}`, {
+      method: "DELETE",
+    }),
+  triggerCampaignTick: () =>
+    apiFetch<{ delays_advanced: number; timeouts_routed_no: number; tasks_queued: number }>(
+      "/api/campaigns/tick",
+      { method: "POST" }
+    ),
+  triggerSyncConnections: () =>
+    apiFetch<{ task_id: string; status: string }>("/api/campaigns/sync-connections/trigger", {
       method: "POST",
     }),
 };

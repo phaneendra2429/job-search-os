@@ -18,7 +18,7 @@ const ROUTE_TITLES: Record<string, string> = {
 
 export function TopBar() {
   const pathname = usePathname();
-  const { theme, toggleTheme, setCommandOpen } = useApp();
+  const { theme, toggleTheme, env, setEnv, setCommandOpen } = useApp();
   const title = ROUTE_TITLES[pathname] || "Job Search OS";
 
   return (
@@ -30,6 +30,46 @@ export function TopBar() {
       </div>
 
       <div className="flex items-center gap-2.5">
+        {/* Prod / Test Environment Switcher Pill */}
+        <div
+          role="group"
+          aria-label="Environment Switcher"
+          className="flex items-center rounded-lg border border-border bg-muted/60 p-0.5 text-xs font-medium"
+        >
+          <button
+            type="button"
+            onClick={() => setEnv("prod")}
+            className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 transition-all ${
+              env === "prod"
+                ? "bg-card text-emerald-600 shadow-sm dark:text-emerald-400"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                env === "prod" ? "bg-emerald-500" : "bg-muted-foreground/40"
+              }`}
+            />
+            Prod
+          </button>
+          <button
+            type="button"
+            onClick={() => setEnv("test")}
+            className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 transition-all ${
+              env === "test"
+                ? "bg-amber-500/20 text-amber-700 shadow-sm dark:text-amber-300"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                env === "test" ? "bg-amber-500" : "bg-muted-foreground/40"
+              }`}
+            />
+            Test
+          </button>
+        </div>
+
         <button
           onClick={() => setCommandOpen(true)}
           className="hidden cursor-pointer items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:flex"

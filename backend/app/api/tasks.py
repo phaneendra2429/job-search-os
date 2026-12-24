@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
+from app.core.database import EnvName, get_db, get_env
 from app.models.entities import AgentTask
 from app.schemas.dto import (
     TaskClaimRequest,
@@ -38,7 +38,10 @@ async def list_tasks(
 ) -> list[TaskRead]:
     stmt = select(AgentTask).order_by(AgentTask.created_at.desc()).limit(limit)
     if status_filter:
-        stmt = stmt.where(AgentTask.status == status_filter)
+        if status_filter == "failed":
+            stmt = stmt.where(AgentTask.status.in_(["failed", "dead_letter"]))
+        else:
+            stmt = stmt.where(AgentTask.status == status_filter)
     if skill_name:
         stmt = stmt.where(AgentTask.skill_name == skill_name)
     result = await db.execute(stmt)
@@ -49,6 +52,7 @@ async def list_tasks(
 async def claim_task_endpoint(
     payload: TaskClaimRequest,
     response: Response,
+    active_env: EnvName = Depends(get_env),
     db: AsyncSession = Depends(get_db),
 ) -> TaskRead | None:
     task = await claim_next_task(
@@ -60,7 +64,10 @@ async def claim_task_endpoint(
     if task is None:
         response.status_code = status.HTTP_204_NO_CONTENT
         return None
-    return TaskRead.model_validate(task)
+    task_read = TaskRead.model_validate(task)
+    if active_env == "test":
+        task_read.payload = {**task_read.payload, "env": "test", "dry_run": True}
+    return task_read
 
 
 @router.post("/reclaim-expired")

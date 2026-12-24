@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { CheckCircle2, Info, AlertTriangle, XCircle, X } from "lucide-react";
+import { JobSearchEnv, setActiveEnv } from "@/lib/api";
 
 type Theme = "dark" | "light";
 type ToastType = "success" | "info" | "warning" | "error";
@@ -16,6 +17,10 @@ interface ToastItem {
 interface AppContextValue {
   theme: Theme;
   toggleTheme: () => void;
+  env: JobSearchEnv;
+  setEnv: (next: JobSearchEnv) => void;
+  envKey: number;
+  bumpEnvKey: () => void;
   toast: (title: string, opts?: { type?: ToastType; description?: string }) => void;
   commandOpen: boolean;
   setCommandOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -31,14 +36,39 @@ export function useApp() {
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>("dark");
+  const [env, setEnvState] = useState<JobSearchEnv>("prod");
+  const [envKey, setEnvKey] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [commandOpen, setCommandOpen] = useState(false);
 
+  const toast = useCallback(
+    (title: string, opts?: { type?: ToastType; description?: string }) => {
+      const id = Date.now() + Math.floor(Math.random() * 1000);
+      setToasts((prev) => [
+        ...prev,
+        { id, type: opts?.type || "success", title, description: opts?.description },
+      ]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4000);
+    },
+    []
+  );
+
   useEffect(() => {
-    const saved = window.localStorage.getItem("jobsearch-theme") as Theme | null;
-    const initial = saved === "light" ? "light" : "dark";
-    setTheme(initial);
-    document.documentElement.classList.toggle("dark", initial === "dark");
+    const savedTheme = window.localStorage.getItem("jobsearch-theme") as Theme | null;
+    const initialTheme = savedTheme === "light" ? "light" : "dark";
+    setTheme(initialTheme);
+    document.documentElement.classList.toggle("dark", initialTheme === "dark");
+
+    const savedEnv = window.localStorage.getItem("jobsearch-env");
+    if (savedEnv === "test" || savedEnv === "prod") {
+      setActiveEnv(savedEnv);
+      setEnvState(savedEnv);
+      if (savedEnv === "test") {
+        setEnvKey((k) => k + 1);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -61,15 +91,30 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const toast = useCallback(
-    (title: string, opts?: { type?: ToastType; description?: string }) => {
-      const id = Date.now() + Math.floor(Math.random() * 1000);
-      setToasts((prev) => [...prev, { id, type: opts?.type || "success", title, description: opts?.description }]);
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4000);
+  const bumpEnvKey = useCallback(() => {
+    setEnvKey((k) => k + 1);
+  }, []);
+
+  const setEnv = useCallback(
+    (next: JobSearchEnv) => {
+      if (next === env) return;
+      window.localStorage.setItem("jobsearch-env", next);
+      setActiveEnv(next);
+      setEnvState(next);
+      setEnvKey((k) => k + 1);
+      if (next === "test") {
+        toast("Switched to Test Environment", {
+          type: "warning",
+          description: "Using isolated sandbox database (jobsearch_os_test).",
+        });
+      } else {
+        toast("Switched to Production", {
+          type: "success",
+          description: "Connected to your live database (jobsearch_os).",
+        });
+      }
     },
-    []
+    [env, toast]
   );
 
   const dismissToast = (id: number) => setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -82,7 +127,19 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AppContext.Provider value={{ theme, toggleTheme, toast, commandOpen, setCommandOpen }}>
+    <AppContext.Provider
+      value={{
+        theme,
+        toggleTheme,
+        env,
+        setEnv,
+        envKey,
+        bumpEnvKey,
+        toast,
+        commandOpen,
+        setCommandOpen,
+      }}
+    >
       {children}
       <div
         aria-live="polite"

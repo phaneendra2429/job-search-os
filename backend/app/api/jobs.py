@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -11,11 +11,13 @@ from app.models.entities import Application, Company, Job
 from app.schemas.dto import (
     CompanyRead,
     CompanyTargetUpdate,
+    JobBatchDeleteRequest,
     JobBatchSelectRequest,
     JobEvaluationSubmit,
     JobExtractionSubmit,
     JobImportRequest,
     JobImportResponse,
+    JobNotFoundRequest,
     JobRead,
     JobStatusUpdate,
 )
@@ -308,6 +310,61 @@ async def toggle_target_company(
     await db.commit()
     await db.refresh(company)
     return CompanyRead.model_validate(company)
+
+
+@router.post("/delete-batch")
+async def delete_jobs_batch(
+    payload: JobBatchDeleteRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, int]:
+    """Hard-delete multiple jobs (and their cascaded applications/documents) in one request."""
+    res = await db.execute(delete(Job).where(Job.id.in_(payload.job_ids)))
+    await db.commit()
+    return {"deleted_count": res.rowcount or 0}
+
+
+@router.post("/{job_id}/not-found")
+async def mark_job_not_found(
+    job_id: uuid.UUID,
+    payload: JobNotFoundRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, object]:
+    """Hard-delete a verified not-found/expired/closed job and complete its OpenBot task with an audit log."""
+    job = await db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    canonical_url = job.canonical_url
+    await db.execute(delete(Job).where(Job.id == job_id))
+
+    if payload.task_id:
+        await complete_task(
+            db,
+            task_id=payload.task_id,
+            result_payload={
+                "deleted": True,
+                "job_id": str(job_id),
+                "canonical_url": canonical_url,
+                "reason": payload.reason,
+            },
+        )
+    else:
+        await db.commit()
+
+    return {"deleted": True, "job_id": str(job_id), "reason": payload.reason}
+
+
+@router.delete("/{job_id}")
+async def delete_job(
+    job_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, bool]:
+    job = await db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    await db.execute(delete(Job).where(Job.id == job_id))
+    await db.commit()
+    return {"deleted": True}
 
 
 @router.get("/{job_id}", response_model=JobRead)

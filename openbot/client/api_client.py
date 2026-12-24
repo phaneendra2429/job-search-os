@@ -9,9 +9,15 @@ from typing import Any
 
 
 class JobSearchAPIClient:
-    def __init__(self, base_url: str = "http://127.0.0.1:8000", timeout: int = 15) -> None:
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8000",
+        timeout: int = 15,
+        env: str = "prod",
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.env = "test" if env.strip().lower() == "test" else "prod"
 
     def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
         url = f"{self.base_url}{path}"
@@ -20,7 +26,11 @@ class JobSearchAPIClient:
             url,
             data=data,
             method=method,
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "X-JobSearch-Env": self.env,
+            },
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -98,8 +108,24 @@ class JobSearchAPIClient:
     def get_outreach_limits(self) -> dict[str, Any]:
         return self._request("GET", "/api/outreach/limits")
 
+    def get_discovery_settings(self) -> dict[str, Any]:
+        return self._request("GET", "/api/outreach/discovery-settings")
+
     def get_job(self, job_id: str) -> dict[str, Any]:
         return self._request("GET", f"/api/jobs/{job_id}")
+
+    def mark_job_not_found(
+        self,
+        job_id: str,
+        *,
+        reason: str = "Job posting not found (404 / expired / closed)",
+        task_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/api/jobs/{job_id}/not-found",
+            {"reason": reason, "task_id": task_id},
+        )
 
     def submit_job_extraction(
         self,
@@ -328,4 +354,40 @@ class JobSearchAPIClient:
             "POST",
             "/api/inbox/events",
             {"events": events, "task_id": task_id},
+        )
+
+    def trigger_campaign_tick(self) -> dict[str, int]:
+        return self._request("POST", "/api/campaigns/tick", {})
+
+    def sync_accepted_connections(
+        self,
+        profile_urls: list[str],
+        *,
+        task_id: str | None = None,
+    ) -> dict[str, int]:
+        return self._request(
+            "POST",
+            "/api/campaigns/sync-connections",
+            {"profile_urls": profile_urls, "task_id": task_id},
+        )
+
+    def complete_campaign_step(
+        self,
+        enrollment_id: str,
+        node_id: str,
+        action_type: str,
+        *,
+        body_sent: str | None = None,
+        task_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/campaigns/step-complete",
+            {
+                "enrollment_id": enrollment_id,
+                "node_id": node_id,
+                "action_type": action_type,
+                "body_sent": body_sent,
+                "task_id": task_id,
+            },
         )

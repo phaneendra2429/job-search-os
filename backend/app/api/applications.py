@@ -8,8 +8,16 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.models.entities import Application, ApplicationEvent, Document, Job, QAEntry
+from app.models.entities import (
+    Application,
+    ApplicationEvent,
+    Document,
+    Job,
+    QAEntry,
+    SystemSetting,
+)
 from app.schemas.dto import (
+    ApplicationDenyRequest,
     ApplicationDetailRead,
     ApplicationRead,
     ApplicationReadyForApprovalRequest,
@@ -179,6 +187,35 @@ async def approve_application(
     return ApplicationRead.model_validate(app_row)
 
 
+@router.post("/{application_id}/deny", response_model=ApplicationRead)
+async def deny_application(
+    application_id: uuid.UUID,
+    payload: ApplicationDenyRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> ApplicationRead:
+    """User denies/cancels an application in the Portal -> marks rejected and prevents submission."""
+    app_row = await db.get(Application, application_id)
+    if app_row is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    reason = (payload.reason if payload else "Denied by user in Portal").strip()
+    app_row.approval_granted = False
+    app_row.status = "rejected"
+    app_row.notes = reason
+
+    db.add(
+        ApplicationEvent(
+            application_id=app_row.id,
+            event_type="rejection",
+            summary=f"Application denied in Portal: {reason}",
+            occurred_at=datetime.now(timezone.utc),
+        )
+    )
+    await db.commit()
+    await db.refresh(app_row)
+    return ApplicationRead.model_validate(app_row)
+
+
 @router.post("/{application_id}/submitted", response_model=ApplicationRead)
 async def mark_application_submitted(
     application_id: uuid.UUID,
@@ -211,6 +248,52 @@ async def mark_application_submitted(
             occurred_at=now,
         )
     )
+
+    # Auto-queue Contact Discovery right after submission (prioritizing LinkedIn "Meet the hiring team" for LinkedIn jobs)
+    if job is not None:
+        is_linkedin_job = (job.source_portal or "").lower() == "linkedin" or (
+            "linkedin.com" in (job.canonical_url or "").lower()
+        )
+        disc_setting = await db.get(SystemSetting, "discovery_settings")
+        disc_cfg = (
+            disc_setting.value
+            if disc_setting and isinstance(disc_setting.value, dict)
+            else {
+                "max_contacts_per_company": 15,
+                "hiring_managers_target": 5,
+                "recruiters_target": 5,
+                "employees_target": 5,
+                "discovery_instructions": (
+                    "For LinkedIn jobs, first capture contacts from the 'Meet the hiring team' section "
+                    "on the job posting and tag them accurately (hiring_manager, recruiter, employee). "
+                    "Then search company contacts in regular style up to the target limits."
+                ),
+            }
+        )
+        await enqueue_task(
+            db,
+            skill_name="contact-discovery",
+            task_type="discover_contacts",
+            payload={
+                "application_id": str(app_row.id),
+                "job_id": str(job.id),
+                "company_id": str(job.company_id) if job.company_id else None,
+                "company_name": job.company_name,
+                "job_title": job.title,
+                "source_portal": job.source_portal,
+                "canonical_url": job.canonical_url,
+                "is_linkedin_job": is_linkedin_job,
+                "priority_source": "linkedin_hiring_team" if is_linkedin_job else "company_search",
+                "discovery_limits": {
+                    "max_contacts_per_company": disc_cfg.get("max_contacts_per_company", 15),
+                    "hiring_managers_target": disc_cfg.get("hiring_managers_target", 5),
+                    "recruiters_target": disc_cfg.get("recruiters_target", 5),
+                    "employees_target": disc_cfg.get("employees_target", 5),
+                },
+                "discovery_instructions": disc_cfg.get("discovery_instructions", ""),
+            },
+            priority=40,
+        )
 
     if payload.task_id:
         await complete_task(

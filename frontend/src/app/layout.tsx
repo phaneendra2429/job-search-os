@@ -3,6 +3,8 @@ import "./globals.css";
 import { AppProviders } from "@/components/providers/AppProviders";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
+import { TestEnvBanner } from "@/components/layout/TestEnvBanner";
+import { EnvKeyedMain } from "@/components/layout/EnvKeyedMain";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 
 export const metadata: Metadata = {
@@ -30,9 +32,8 @@ export default function RootLayout({
           <Sidebar />
           <div className="flex h-screen flex-1 flex-col overflow-hidden">
             <TopBar />
-            <main className="flex-1 overflow-y-auto p-6 md:p-8">
-              <div className="mx-auto max-w-6xl">{children}</div>
-            </main>
+            <TestEnvBanner />
+            <EnvKeyedMain>{children}</EnvKeyedMain>
           </div>
           <CommandPalette />
         </AppProviders>

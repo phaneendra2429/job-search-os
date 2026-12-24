@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class HealthResponse(BaseModel):
     status: str
+    env: str = "prod"
     database: str
     storage_writable: bool
     version: str
@@ -64,6 +65,15 @@ class JobStatusUpdate(BaseModel):
     status: str = Field(
         ..., pattern="^(imported|processing|qualified|filtered_out|selected|applied|failed)$"
     )
+
+
+class JobNotFoundRequest(BaseModel):
+    reason: str = "Job posting not found (404 / expired / closed)"
+    task_id: uuid.UUID | None = None
+
+
+class JobBatchDeleteRequest(BaseModel):
+    job_ids: list[uuid.UUID] = Field(..., min_length=1)
 
 
 class CompanyRead(BaseModel):
@@ -245,6 +255,10 @@ class ApplicationSubmittedRequest(BaseModel):
     task_id: uuid.UUID | None = None
 
 
+class ApplicationDenyRequest(BaseModel):
+    reason: str = "Denied by user in Portal"
+
+
 class ApplicationDetailRead(BaseModel):
     id: uuid.UUID
     job_id: uuid.UUID
@@ -272,6 +286,7 @@ class QAEntryCreate(BaseModel):
 
 
 class QAEntryUpdate(BaseModel):
+    question_raw: str | None = None
     answer_text: str
     status: str = "verified"
 
@@ -335,6 +350,7 @@ class ContactRead(BaseModel):
 class ContactDetailRead(ContactRead):
     company_name: str | None = None
     messages: list[OutreachMessageRead] = Field(default_factory=list)
+    active_enrollment: dict[str, Any] | None = None
 
 
 class ContactCreateItem(BaseModel):
@@ -377,12 +393,58 @@ class ContactReplyRequest(BaseModel):
 
 
 class OutreachLimitsUpdate(BaseModel):
-    linkedin_daily_connection_cap: int = Field(ge=0, le=50)
-    linkedin_daily_message_cap: int = Field(ge=0, le=100)
-    email_daily_send_cap: int = Field(ge=0, le=100)
+    linkedin_daily_connection_cap: int = Field(default=12, ge=0, le=50)
+    linkedin_daily_message_cap: int = Field(default=25, ge=0, le=100)
+    linkedin_daily_visit_cap: int = Field(default=30, ge=0, le=150)
+    linkedin_daily_like_cap: int = Field(default=20, ge=0, le=100)
+    linkedin_daily_endorse_cap: int = Field(default=15, ge=0, le=100)
+    email_daily_send_cap: int = Field(default=20, ge=0, le=100)
     work_hours_start: str = "09:00"
     work_hours_end: str = "18:00"
     outreach_paused: bool = False
+
+
+class CampaignUpdateRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    is_active: bool | None = None
+    auto_enroll: bool | None = None
+    workflow_json: dict[str, Any] | None = None
+
+
+class CampaignEnrollRequest(BaseModel):
+    contact_ids: list[uuid.UUID] = Field(..., min_length=1)
+
+
+class CampaignConnectionsSyncRequest(BaseModel):
+    profile_urls: list[str] = Field(default_factory=list)
+    task_id: uuid.UUID | None = None
+
+
+class CampaignStepCompleteRequest(BaseModel):
+    enrollment_id: uuid.UUID
+    node_id: str
+    action_type: str
+    body_sent: str | None = None
+    task_id: uuid.UUID | None = None
+
+
+class DiscoverySettingsUpdate(BaseModel):
+    max_contacts_per_company: int = Field(default=15, ge=1, le=50)
+    hiring_managers_target: int = Field(default=5, ge=0, le=25)
+    recruiters_target: int = Field(default=5, ge=0, le=25)
+    employees_target: int = Field(default=5, ge=0, le=25)
+    discovery_instructions: str = ""
+
+
+class DiscoveryQueueItem(BaseModel):
+    task_id: uuid.UUID
+    company_name: str
+    status: str
+    contacts_saved: int | None = None
+    error_message: str | None = None
+    created_at: datetime
+    updated_at: datetime
 
 
 class InboxEventItem(BaseModel):
@@ -411,6 +473,9 @@ class ApplicationEventRead(BaseModel):
     summary: str
     email_thread_id: str | None = None
     occurred_at: datetime
+    company_name: str | None = None
+    job_title: str | None = None
+    application_status: str | None = None
 
 
 class DashboardOverviewResponse(BaseModel):

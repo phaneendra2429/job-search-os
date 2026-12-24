@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.database import get_db
+from app.core.database import get_db, get_storage_dir
 from app.models.entities import Application, Document, ProfileEntry
 from app.schemas.dto import (
     CoverLetterRenderRequest,
@@ -32,6 +32,7 @@ router = APIRouter(prefix="/api/documents", tags=["documents"])
 @router.post("/render-resume", response_model=ResumeRenderResponse)
 async def render_resume_endpoint(
     payload: ResumeRenderRequest,
+    storage_dir: Path = Depends(get_storage_dir),
     db: AsyncSession = Depends(get_db),
 ) -> ResumeRenderResponse:
     """Validate tailored resume JSON against Master Profile, render PDF + DOCX, and advance pipeline."""
@@ -50,7 +51,7 @@ async def render_resume_endpoint(
     resume_dict = payload.resume_data.model_dump()
     truth_report = validate_resume_truthfulness(resume_dict, verified_entries)
 
-    pdf_path, docx_path = build_storage_paths(settings.storage_dir, app_row.id, "resume")
+    pdf_path, docx_path = build_storage_paths(storage_dir, app_row.id, "resume")
     page_count = render_resume_pdf(resume_dict, pdf_path)
     render_resume_docx(resume_dict, docx_path)
 
@@ -130,13 +131,14 @@ async def render_resume_endpoint(
 @router.post("/render-cover-letter", response_model=DocumentRead)
 async def render_cover_letter_endpoint(
     payload: CoverLetterRenderRequest,
+    storage_dir: Path = Depends(get_storage_dir),
     db: AsyncSession = Depends(get_db),
 ) -> DocumentRead:
     app_row = await db.get(Application, payload.application_id)
     if app_row is None:
         raise HTTPException(status_code=404, detail="Application not found")
 
-    pdf_path, _ = build_storage_paths(settings.storage_dir, app_row.id, "cover_letter")
+    pdf_path, _ = build_storage_paths(storage_dir, app_row.id, "cover_letter")
     page_count = render_cover_letter_pdf(payload.model_dump(), pdf_path)
 
     doc = Document(
@@ -182,4 +184,25 @@ async def download_document(doc_id: uuid.UUID, db: AsyncSession = Depends(get_db
         path=path,
         media_type=media_type,
         filename=f"{doc.doc_type}_{doc.application_id}.{doc.file_format}",
+    )
+
+
+@router.get("/{doc_id}/preview")
+async def preview_document(doc_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> FileResponse:
+    """Serve a PDF inline for in-browser preview without triggering a file download."""
+    doc = await db.get(Document, doc_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    path = Path(doc.storage_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Document file missing on disk")
+    media_type = (
+        "application/pdf"
+        if doc.file_format == "pdf"
+        else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    return FileResponse(
+        path=path,
+        media_type=media_type,
+        headers={"Content-Disposition": f'inline; filename="{doc.doc_type}_{doc.application_id}.{doc.file_format}"'},
     )

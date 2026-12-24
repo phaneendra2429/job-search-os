@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -10,7 +11,17 @@ from app.core.database import Base
 import app.models  # noqa: F401
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.sync_database_url)
+
+explicit_url = os.getenv("ALEMBIC_DATABASE_URL")
+target_env = os.getenv("ALEMBIC_TARGET_ENV", "prod").strip().lower()
+if explicit_url:
+    db_url = explicit_url
+elif target_env == "test":
+    db_url = settings.sync_test_database_url
+else:
+    db_url = settings.sync_database_url
+
+config.set_main_option("sqlalchemy.url", db_url)
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

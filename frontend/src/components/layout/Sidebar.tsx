@@ -15,6 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import { api, DashboardOverview } from "@/lib/api";
+import { useApp } from "@/components/providers/AppProviders";
 import { cn } from "@/components/ui/primitives";
 
 const NAV_ITEMS = [
@@ -46,6 +47,7 @@ const NAV_ITEMS = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { env, envKey } = useApp();
   const [collapsed, setCollapsed] = useState(false);
   const [healthy, setHealthy] = useState<boolean | null>(null);
   const [counts, setCounts] = useState<DashboardOverview | null>(null);
@@ -69,7 +71,7 @@ export function Sidebar() {
       active = false;
       clearInterval(id);
     };
-  }, []);
+  }, [env, envKey]);
 
   return (
     <aside

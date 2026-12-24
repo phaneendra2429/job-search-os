@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     database_url: str = (
         "postgresql+asyncpg://jobsearch:jobsearch_local_dev@127.0.0.1:5432/jobsearch_os"
     )
+    test_database_url: str | None = None
     storage_dir: Path = Path("./storage")
     seed_dir: Path = Path("./seed")
     cors_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
@@ -27,8 +28,20 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
     @property
+    def resolved_test_database_url(self) -> str:
+        if self.test_database_url:
+            return self.test_database_url
+        if "/jobsearch_os" in self.database_url:
+            return self.database_url.replace("/jobsearch_os", "/jobsearch_os_test", 1)
+        return f"{self.database_url}_test"
+
+    @property
     def sync_database_url(self) -> str:
         return self.database_url.replace("+asyncpg", "+psycopg2")
+
+    @property
+    def sync_test_database_url(self) -> str:
+        return self.resolved_test_database_url.replace("+asyncpg", "+psycopg2")
 
 
 settings = Settings()
