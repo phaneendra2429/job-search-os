@@ -9,7 +9,15 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.models.entities import AgentTask, Company, Contact, Job, OutreachMessage, SystemSetting
+from app.models.entities import (
+    AgentTask,
+    Company,
+    Contact,
+    Job,
+    LinkedInActionLog,
+    OutreachMessage,
+    SystemSetting,
+)
 from app.schemas.dto import (
     ContactDetailRead,
     ContactDiscoverySubmit,
@@ -23,6 +31,11 @@ from app.schemas.dto import (
     OutreachMessageRead,
     OutreachMessageSentRequest,
 )
+from app.services.campaign_engine import (
+    enroll_contact_in_role_campaign,
+    pause_contact_campaigns_on_reply,
+    seed_default_campaigns,
+)
 from app.services.task_queue import complete_task, enqueue_task
 
 router = APIRouter(prefix="/api/outreach", tags=["outreach"])
@@ -34,22 +47,26 @@ def _utc_day_start() -> datetime:
 
 
 async def _get_limits_dict(db: AsyncSession) -> dict[str, Any]:
+    defaults = {
+        "linkedin_daily_connection_cap": 12,
+        "linkedin_daily_message_cap": 25,
+        "linkedin_daily_visit_cap": 30,
+        "linkedin_daily_like_cap": 20,
+        "linkedin_daily_endorse_cap": 15,
+        "email_daily_send_cap": 20,
+        "work_hours_start": "09:00",
+        "work_hours_end": "18:00",
+        "outreach_paused": False,
+    }
     setting = await db.get(SystemSetting, "outreach_limits")
     if setting is None:
-        return {
-            "linkedin_daily_connection_cap": 12,
-            "linkedin_daily_message_cap": 25,
-            "email_daily_send_cap": 20,
-            "work_hours_start": "09:00",
-            "work_hours_end": "18:00",
-            "outreach_paused": False,
-        }
-    return dict(setting.value)
+        return defaults
+    return {**defaults, **setting.value}
 
 
 async def _today_usage(db: AsyncSession) -> dict[str, int]:
     day_start = _utc_day_start()
-    li_connects = (
+    li_connects_msgs = (
         await db.scalar(
             select(func.count(OutreachMessage.id)).where(
                 and_(
@@ -63,7 +80,18 @@ async def _today_usage(db: AsyncSession) -> dict[str, int]:
         )
         or 0
     )
-    li_messages = (
+    li_connects_logs = (
+        await db.scalar(
+            select(func.count(LinkedInActionLog.id)).where(
+                and_(
+                    LinkedInActionLog.action_type == "connection_request",
+                    LinkedInActionLog.executed_at >= day_start,
+                )
+            )
+        )
+        or 0
+    )
+    li_messages_msgs = (
         await db.scalar(
             select(func.count(OutreachMessage.id)).where(
                 and_(
@@ -72,6 +100,50 @@ async def _today_usage(db: AsyncSession) -> dict[str, int]:
                     OutreachMessage.sequence_step > 1,
                     OutreachMessage.status == "sent",
                     OutreachMessage.sent_at >= day_start,
+                )
+            )
+        )
+        or 0
+    )
+    li_messages_logs = (
+        await db.scalar(
+            select(func.count(LinkedInActionLog.id)).where(
+                and_(
+                    LinkedInActionLog.action_type == "message",
+                    LinkedInActionLog.executed_at >= day_start,
+                )
+            )
+        )
+        or 0
+    )
+    li_visits = (
+        await db.scalar(
+            select(func.count(LinkedInActionLog.id)).where(
+                and_(
+                    LinkedInActionLog.action_type == "visit_profile",
+                    LinkedInActionLog.executed_at >= day_start,
+                )
+            )
+        )
+        or 0
+    )
+    li_likes = (
+        await db.scalar(
+            select(func.count(LinkedInActionLog.id)).where(
+                and_(
+                    LinkedInActionLog.action_type == "like_post",
+                    LinkedInActionLog.executed_at >= day_start,
+                )
+            )
+        )
+        or 0
+    )
+    li_endorsements = (
+        await db.scalar(
+            select(func.count(LinkedInActionLog.id)).where(
+                and_(
+                    LinkedInActionLog.action_type == "endorse_skill",
+                    LinkedInActionLog.executed_at >= day_start,
                 )
             )
         )
@@ -91,8 +163,11 @@ async def _today_usage(db: AsyncSession) -> dict[str, int]:
         or 0
     )
     return {
-        "linkedin_connections_sent_today": li_connects,
-        "linkedin_messages_sent_today": li_messages,
+        "linkedin_connections_sent_today": max(li_connects_msgs, li_connects_logs),
+        "linkedin_messages_sent_today": max(li_messages_msgs, li_messages_logs),
+        "linkedin_visits_today": li_visits,
+        "linkedin_likes_today": li_likes,
+        "linkedin_endorsements_today": li_endorsements,
         "emails_sent_today": emails_sent,
     }
 
@@ -256,6 +331,7 @@ async def save_discovered_contacts(
     db: AsyncSession = Depends(get_db),
 ) -> list[ContactRead]:
     """Save contacts discovered by OpenBot across Hiring Managers, Recruiters/TA, and Employees."""
+    await seed_default_campaigns(db)
     company_id = payload.company_id
     if payload.job_id and company_id is None:
         job = await db.get(Job, payload.job_id)
@@ -282,6 +358,7 @@ async def save_discovered_contacts(
             )
             db.add(contact)
             await db.flush()
+            await enroll_contact_in_role_campaign(db, contact)
             saved.append(contact)
         else:
             if item.email and not existing.email:
@@ -462,6 +539,9 @@ async def log_contact_reply(
     )
     db.add(inbound)
     contact.outreach_status = "replied"
+    await pause_contact_campaigns_on_reply(
+        db, contact.id, reason=f"Inbound {payload.channel} reply"
+    )
     await db.commit()
     await db.refresh(inbound)
     return OutreachMessageRead.model_validate(inbound)
@@ -483,6 +563,16 @@ async def get_outreach_limits(db: AsyncSession = Depends(get_db)) -> dict[str, A
         "can_send_linkedin_message": (
             not paused
             and usage["linkedin_messages_sent_today"] < limits["linkedin_daily_message_cap"]
+        ),
+        "can_visit_linkedin_profile": (
+            not paused and usage["linkedin_visits_today"] < limits["linkedin_daily_visit_cap"]
+        ),
+        "can_like_linkedin_post": (
+            not paused and usage["linkedin_likes_today"] < limits["linkedin_daily_like_cap"]
+        ),
+        "can_endorse_linkedin_skill": (
+            not paused
+            and usage["linkedin_endorsements_today"] < limits["linkedin_daily_endorse_cap"]
         ),
         "can_send_email": (
             not paused and usage["emails_sent_today"] < limits["email_daily_send_cap"]

@@ -35,6 +35,9 @@ async def seed_initial_data(db: AsyncSession, seed_dir: Path | None = None) -> d
                 value={
                     "linkedin_daily_connection_cap": settings.linkedin_daily_connection_cap,
                     "linkedin_daily_message_cap": settings.linkedin_daily_message_cap,
+                    "linkedin_daily_visit_cap": 30,
+                    "linkedin_daily_like_cap": 20,
+                    "linkedin_daily_endorse_cap": 15,
                     "email_daily_send_cap": settings.email_daily_send_cap,
                     "work_hours_start": settings.outreach_work_hours_start,
                     "work_hours_end": settings.outreach_work_hours_end,

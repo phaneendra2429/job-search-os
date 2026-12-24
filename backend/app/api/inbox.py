@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.models.entities import Application, ApplicationEvent, Contact, Job, OutreachMessage
 from app.schemas.dto import ApplicationEventRead, InboxSyncSubmit
+from app.services.campaign_engine import pause_contact_campaigns_on_reply
 from app.services.task_queue import complete_task, enqueue_task
 
 router = APIRouter(prefix="/api/inbox", tags=["inbox"])
@@ -133,6 +134,9 @@ async def ingest_inbox_events(
             )
             if contact:
                 contact.outreach_status = "replied"
+                await pause_contact_campaigns_on_reply(
+                    db, contact.id, reason=f"Inbound email ({item.event_type})"
+                )
                 db.add(
                     OutreachMessage(
                         contact_id=contact.id,

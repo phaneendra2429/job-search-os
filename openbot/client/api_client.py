@@ -355,3 +355,39 @@ class JobSearchAPIClient:
             "/api/inbox/events",
             {"events": events, "task_id": task_id},
         )
+
+    def trigger_campaign_tick(self) -> dict[str, int]:
+        return self._request("POST", "/api/campaigns/tick", {})
+
+    def sync_accepted_connections(
+        self,
+        profile_urls: list[str],
+        *,
+        task_id: str | None = None,
+    ) -> dict[str, int]:
+        return self._request(
+            "POST",
+            "/api/campaigns/sync-connections",
+            {"profile_urls": profile_urls, "task_id": task_id},
+        )
+
+    def complete_campaign_step(
+        self,
+        enrollment_id: str,
+        node_id: str,
+        action_type: str,
+        *,
+        body_sent: str | None = None,
+        task_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/campaigns/step-complete",
+            {
+                "enrollment_id": enrollment_id,
+                "node_id": node_id,
+                "action_type": action_type,
+                "body_sent": body_sent,
+                "task_id": task_id,
+            },
+        )

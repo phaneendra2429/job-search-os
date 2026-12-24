@@ -392,12 +392,40 @@ class ContactReplyRequest(BaseModel):
 
 
 class OutreachLimitsUpdate(BaseModel):
-    linkedin_daily_connection_cap: int = Field(ge=0, le=50)
-    linkedin_daily_message_cap: int = Field(ge=0, le=100)
-    email_daily_send_cap: int = Field(ge=0, le=100)
+    linkedin_daily_connection_cap: int = Field(default=12, ge=0, le=50)
+    linkedin_daily_message_cap: int = Field(default=25, ge=0, le=100)
+    linkedin_daily_visit_cap: int = Field(default=30, ge=0, le=150)
+    linkedin_daily_like_cap: int = Field(default=20, ge=0, le=100)
+    linkedin_daily_endorse_cap: int = Field(default=15, ge=0, le=100)
+    email_daily_send_cap: int = Field(default=20, ge=0, le=100)
     work_hours_start: str = "09:00"
     work_hours_end: str = "18:00"
     outreach_paused: bool = False
+
+
+class CampaignUpdateRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    is_active: bool | None = None
+    auto_enroll: bool | None = None
+    workflow_json: dict[str, Any] | None = None
+
+
+class CampaignEnrollRequest(BaseModel):
+    contact_ids: list[uuid.UUID] = Field(..., min_length=1)
+
+
+class CampaignConnectionsSyncRequest(BaseModel):
+    profile_urls: list[str] = Field(default_factory=list)
+    task_id: uuid.UUID | None = None
+
+
+class CampaignStepCompleteRequest(BaseModel):
+    enrollment_id: uuid.UUID
+    node_id: str
+    action_type: str
+    body_sent: str | None = None
+    task_id: uuid.UUID | None = None
 
 
 class DiscoverySettingsUpdate(BaseModel):

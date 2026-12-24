@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
     applications,
+    campaigns,
     dashboard,
     dev_seed,
     documents,
@@ -19,6 +20,7 @@ from app.api import (
 )
 from app.core.config import settings
 from app.core.database import ProdSessionLocal, TestSessionLocal
+from app.services.campaign_engine import seed_default_campaigns
 from app.services.seed_loader import seed_initial_data
 
 
@@ -30,6 +32,7 @@ async def lifespan(_: FastAPI):
         try:
             async with session_factory() as session:
                 await seed_initial_data(session)
+                await seed_default_campaigns(session)
         except Exception:
             # Tables may not yet be migrated on initial container boot; CLI runs alembic upgrade head
             pass
@@ -57,6 +60,7 @@ app.include_router(applications.router)
 app.include_router(documents.router)
 app.include_router(knowledge_base.router)
 app.include_router(outreach.router)
+app.include_router(campaigns.router)
 app.include_router(inbox.router)
 app.include_router(tasks.router)
 app.include_router(dev_seed.router)

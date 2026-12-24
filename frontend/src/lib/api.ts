@@ -134,16 +134,106 @@ export interface ContactItem {
 export interface OutreachLimits {
   linkedin_daily_connection_cap: number;
   linkedin_daily_message_cap: number;
+  linkedin_daily_visit_cap?: number;
+  linkedin_daily_like_cap?: number;
+  linkedin_daily_endorse_cap?: number;
   email_daily_send_cap: number;
   work_hours_start: string;
   work_hours_end: string;
   outreach_paused: boolean;
   linkedin_connections_sent_today?: number;
   linkedin_messages_sent_today?: number;
+  linkedin_visits_today?: number;
+  linkedin_likes_today?: number;
+  linkedin_endorsements_today?: number;
   emails_sent_today?: number;
   can_send_linkedin_connection?: boolean;
   can_send_linkedin_message?: boolean;
+  can_visit_linkedin_profile?: boolean;
+  can_like_linkedin_post?: boolean;
+  can_endorse_linkedin_skill?: boolean;
   can_send_email?: boolean;
+}
+
+export interface CampaignStats {
+  total_enrolled: number;
+  active: number;
+  connected: number;
+  paused_replied: number;
+  completed: number;
+}
+
+export interface CampaignWorkflowNode {
+  id: string;
+  type?: string;
+  position: { x: number; y: number };
+  data: {
+    nodeType: string;
+    label: string;
+    delay_value?: number;
+    delay_unit?: string;
+    timeout_days?: number;
+    message_template?: string;
+  };
+}
+
+export interface CampaignWorkflowEdge {
+  id: string;
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
+  label?: string;
+}
+
+export interface CampaignItem {
+  id: string;
+  role_category: string;
+  name: string;
+  description: string;
+  is_active: boolean;
+  auto_enroll: boolean;
+  workflow_json: {
+    nodes: CampaignWorkflowNode[];
+    edges: CampaignWorkflowEdge[];
+  };
+  stats: CampaignStats;
+  updated_at: string;
+}
+
+export interface CampaignStageAnalytics {
+  node_id: string;
+  label: string;
+  node_type: string;
+  passed_through: number;
+  currently_at: number;
+  paused_here: number;
+}
+
+export interface CampaignAnalyticsOverview {
+  totals: CampaignStats;
+  campaigns: {
+    id: string;
+    role_category: string;
+    name: string;
+    is_active: boolean;
+    auto_enroll: boolean;
+    stats: CampaignStats;
+    stages: CampaignStageAnalytics[];
+  }[];
+}
+
+export interface StageContactItem {
+  enrollment_id: string;
+  contact_id: string;
+  full_name: string;
+  title: string | null;
+  company_name: string | null;
+  linkedin_url: string | null;
+  status: string;
+  current_node_id: string;
+  is_current_stage: boolean;
+  connected_at: string | null;
+  next_action_at: string | null;
 }
 
 export interface DiscoverySettings {
@@ -406,6 +496,49 @@ export const api = {
     ),
   triggerInboxSync: () =>
     apiFetch<{ task_id: string; status: string }>("/api/inbox/sync/trigger", {
+      method: "POST",
+    }),
+  listCampaigns: () => apiFetch<CampaignItem[]>("/api/campaigns"),
+  updateCampaign: (
+    id: string,
+    payload: {
+      name?: string;
+      description?: string;
+      is_active?: boolean;
+      auto_enroll?: boolean;
+      workflow_json?: { nodes: CampaignWorkflowNode[]; edges: CampaignWorkflowEdge[] };
+    }
+  ) =>
+    apiFetch<CampaignItem>(`/api/campaigns/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  resetCampaignWorkflow: (id: string) =>
+    apiFetch<CampaignItem>(`/api/campaigns/${id}/reset-workflow`, { method: "POST" }),
+  campaignsAnalytics: () =>
+    apiFetch<CampaignAnalyticsOverview>("/api/campaigns/analytics/overview"),
+  listStageContacts: (campaignId: string, nodeId: string) =>
+    apiFetch<StageContactItem[]>(`/api/campaigns/${campaignId}/stages/${nodeId}/contacts`),
+  enrollContactsInCampaigns: (contact_ids: string[]) =>
+    apiFetch<{ enrolled: number }>("/api/campaigns/enroll", {
+      method: "POST",
+      body: JSON.stringify({ contact_ids }),
+    }),
+  pauseEnrollment: (enrollmentId: string) =>
+    apiFetch<{ status: string }>(`/api/campaigns/enrollments/${enrollmentId}/pause`, {
+      method: "POST",
+    }),
+  resumeEnrollment: (enrollmentId: string) =>
+    apiFetch<{ status: string }>(`/api/campaigns/enrollments/${enrollmentId}/resume`, {
+      method: "POST",
+    }),
+  triggerCampaignTick: () =>
+    apiFetch<{ delays_advanced: number; timeouts_routed_no: number; tasks_queued: number }>(
+      "/api/campaigns/tick",
+      { method: "POST" }
+    ),
+  triggerSyncConnections: () =>
+    apiFetch<{ task_id: string; status: string }>("/api/campaigns/sync-connections/trigger", {
       method: "POST",
     }),
 };

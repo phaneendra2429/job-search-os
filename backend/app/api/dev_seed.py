@@ -13,14 +13,22 @@ from app.models.entities import (
     AgentTask,
     Application,
     ApplicationEvent,
+    Campaign,
+    CampaignEnrollment,
+    CampaignStepEvent,
     Company,
     Contact,
     Document,
     Job,
+    LinkedInActionLog,
     OutreachMessage,
     ProfileEntry,
     QAEntry,
     SystemSetting,
+)
+from app.services.campaign_engine import (
+    enroll_contact_in_role_campaign,
+    seed_default_campaigns,
 )
 from app.services.document_renderer import (
     build_storage_paths,
@@ -63,13 +71,18 @@ async def reset_test_db(
     if dialect_name == "postgresql":
         await db.execute(
             text(
-                "TRUNCATE TABLE application_events, outreach_messages, documents, "
+                "TRUNCATE TABLE linkedin_action_logs, campaign_step_events, campaign_enrollments, "
+                "campaigns, application_events, outreach_messages, documents, "
                 "qa_entries, contacts, applications, jobs, companies, "
                 "agent_tasks, profile_entries, system_settings CASCADE"
             )
         )
     else:
         for model in (
+            LinkedInActionLog,
+            CampaignStepEvent,
+            CampaignEnrollment,
+            Campaign,
             ApplicationEvent,
             OutreachMessage,
             Document,
@@ -86,6 +99,7 @@ async def reset_test_db(
     await db.commit()
 
     await seed_initial_data(db)
+    await seed_default_campaigns(db)
     return await seed_sample_data(active_env=active_env, storage_dir=storage_dir, db=db)
 
 
@@ -490,6 +504,94 @@ async def seed_sample_data(
                 )
             )
             created["events"] += 1
+
+    await db.commit()
+
+    # Ensure the 3 constant campaigns exist & seed realistic stage progression in Test DB
+    await seed_default_campaigns(db)
+    all_contacts = (await db.execute(select(Contact))).scalars().all()
+    for c in all_contacts:
+        enr = await enroll_contact_in_role_campaign(db, c, force=True)
+        if enr is None:
+            continue
+        if c.outreach_status == "replied":
+            for nid, ntype in (
+                ("visit_profile", "visit_profile"),
+                ("delay_1", "delay"),
+                ("like_post", "like_post"),
+                ("endorse_skill", "endorse_skill"),
+                ("connection_request", "connection_request"),
+                ("if_connected", "if_connected"),
+                ("first_message", "message"),
+            ):
+                db.add(
+                    CampaignStepEvent(
+                        enrollment_id=enr.id,
+                        campaign_id=enr.campaign_id,
+                        contact_id=c.id,
+                        node_id=nid,
+                        node_type=ntype,
+                        action_status="completed",
+                        occurred_at=now - timedelta(hours=18),
+                    )
+                )
+            enr.current_node_id = "first_message"
+            enr.connected_at = now - timedelta(days=1)
+            enr.status = "paused_replied"
+        elif c.outreach_status == "connection_sent":
+            for nid, ntype in (
+                ("visit_profile", "visit_profile"),
+                ("delay_1", "delay"),
+                ("like_post", "like_post"),
+                ("endorse_skill", "endorse_skill"),
+                ("connection_request", "connection_request"),
+            ):
+                db.add(
+                    CampaignStepEvent(
+                        enrollment_id=enr.id,
+                        campaign_id=enr.campaign_id,
+                        contact_id=c.id,
+                        node_id=nid,
+                        node_type=ntype,
+                        action_status="completed",
+                        occurred_at=now - timedelta(hours=6),
+                    )
+                )
+            enr.current_node_id = "if_connected"
+            enr.status = "waiting_connection"
+            enr.connection_timeout_at = now + timedelta(days=13)
+            db.add(
+                LinkedInActionLog(
+                    contact_id=c.id,
+                    enrollment_id=enr.id,
+                    action_type="visit_profile",
+                    executed_at=now,
+                )
+            )
+            db.add(
+                LinkedInActionLog(
+                    contact_id=c.id,
+                    enrollment_id=enr.id,
+                    action_type="like_post",
+                    executed_at=now,
+                )
+            )
+            db.add(
+                LinkedInActionLog(
+                    contact_id=c.id,
+                    enrollment_id=enr.id,
+                    action_type="endorse_skill",
+                    executed_at=now,
+                )
+            )
+            db.add(
+                LinkedInActionLog(
+                    contact_id=c.id,
+                    enrollment_id=enr.id,
+                    action_type="connection_request",
+                    executed_at=now,
+                )
+            )
 
     await db.commit()
     return created
