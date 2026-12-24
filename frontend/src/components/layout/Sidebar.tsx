@@ -20,11 +20,10 @@ import { cn } from "@/components/ui/primitives";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard, badgeKey: null },
-  { href: "/jobs", label: "Job Board", icon: Briefcase, badgeKey: null },
   {
-    href: "/applications",
-    label: "Applications",
-    icon: Send,
+    href: "/jobs",
+    label: "Jobs & Applications",
+    icon: Briefcase,
     badgeKey: "awaiting_approval" as const,
     badgeTone: "amber",
   },
@@ -109,7 +108,11 @@ export function Sidebar() {
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive =
-            item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+            item.href === "/"
+              ? pathname === "/"
+              : item.href === "/jobs"
+              ? pathname.startsWith("/jobs") || pathname.startsWith("/applications")
+              : pathname.startsWith(item.href);
           const badgeVal = item.badgeKey && counts ? counts[item.badgeKey] : 0;
 
           return (

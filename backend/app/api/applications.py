@@ -21,14 +21,40 @@ from app.schemas.dto import (
     ApplicationDetailRead,
     ApplicationRead,
     ApplicationReadyForApprovalRequest,
+    ApplicationStageUpdateRequest,
     ApplicationSubmittedRequest,
     ApplicationUnknownQuestionsRequest,
     DocumentRead,
+    PipelineSettingsUpdate,
+)
+from app.services.status_sync import (
+    get_pipeline_settings,
+    save_pipeline_settings,
+    sync_job_status_from_application,
 )
 from app.services.task_queue import complete_task, enqueue_task, pause_task
 from app.services.url_dedup import normalize_question
 
 router = APIRouter(prefix="/api/applications", tags=["applications"])
+
+
+@router.get("/settings")
+async def read_pipeline_settings(db: AsyncSession = Depends(get_db)) -> dict[str, object]:
+    """Read pipeline settings: auto_apply_without_approval and min_qualified_percent."""
+    return await get_pipeline_settings(db)
+
+
+@router.put("/settings")
+async def update_pipeline_settings(
+    payload: PipelineSettingsUpdate,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, object]:
+    """Persist pipeline settings (per environment database)."""
+    return await save_pipeline_settings(
+        db,
+        auto_apply_without_approval=payload.auto_apply_without_approval,
+        min_qualified_percent=payload.min_qualified_percent,
+    )
 
 
 @router.get("", response_model=list[ApplicationDetailRead])
@@ -117,6 +143,7 @@ async def report_unknown_questions(
             logged_ids.append(str(existing.id))
 
     app_row.status = "needs_answers"
+    await sync_job_status_from_application(db, app_row)
     if payload.form_snapshot:
         app_row.form_snapshot = payload.form_snapshot
 
@@ -140,25 +167,63 @@ async def mark_ready_for_approval(
     payload: ApplicationReadyForApprovalRequest,
     db: AsyncSession = Depends(get_db),
 ) -> ApplicationRead:
-    """OpenBot reports a filled form snapshot and pauses for final user approval before Submit."""
+    """OpenBot reports a filled form snapshot. Pauses for approval unless Aggressive mode is ON."""
     app_row = await db.get(Application, application_id)
     if app_row is None:
         raise HTTPException(status_code=404, detail="Application not found")
 
-    app_row.status = "awaiting_approval"
     app_row.form_snapshot = payload.form_snapshot
     if payload.notes:
         app_row.notes = payload.notes
 
-    if payload.task_id:
-        await pause_task(
+    pipeline_cfg = await get_pipeline_settings(db)
+    if pipeline_cfg["auto_apply_without_approval"]:
+        app_row.approval_granted = True
+        app_row.status = "submitting"
+        await sync_job_status_from_application(db, app_row)
+        await enqueue_task(
             db,
-            task_id=payload.task_id,
-            reason="awaiting_final_approval",
-            details={"application_id": str(app_row.id)},
+            skill_name="application",
+            task_type="submit_application",
+            payload={
+                "application_id": str(app_row.id),
+                "job_id": str(app_row.job_id),
+                "auto_approved": True,
+            },
+            priority=20,
         )
+        db.add(
+            ApplicationEvent(
+                application_id=app_row.id,
+                event_type="status_change",
+                summary="Auto-approved (Aggressive Apply mode ON); queued for immediate submission.",
+                occurred_at=datetime.now(timezone.utc),
+            )
+        )
+        if payload.task_id:
+            await complete_task(
+                db,
+                task_id=payload.task_id,
+                result_payload={
+                    "application_id": str(app_row.id),
+                    "auto_approved": True,
+                    "status": "submitting",
+                },
+            )
+        else:
+            await db.commit()
     else:
-        await db.commit()
+        app_row.status = "awaiting_approval"
+        await sync_job_status_from_application(db, app_row)
+        if payload.task_id:
+            await pause_task(
+                db,
+                task_id=payload.task_id,
+                reason="awaiting_final_approval",
+                details={"application_id": str(app_row.id)},
+            )
+        else:
+            await db.commit()
 
     await db.refresh(app_row)
     return ApplicationRead.model_validate(app_row)
@@ -175,6 +240,7 @@ async def approve_application(
         raise HTTPException(status_code=404, detail="Application not found")
     app_row.approval_granted = True
     app_row.status = "submitting"
+    await sync_job_status_from_application(db, app_row)
     await enqueue_task(
         db,
         skill_name="application",
@@ -202,12 +268,54 @@ async def deny_application(
     app_row.approval_granted = False
     app_row.status = "rejected"
     app_row.notes = reason
+    await sync_job_status_from_application(db, app_row)
 
     db.add(
         ApplicationEvent(
             application_id=app_row.id,
             event_type="rejection",
             summary=f"Application denied in Portal: {reason}",
+            occurred_at=datetime.now(timezone.utc),
+        )
+    )
+    await db.commit()
+    await db.refresh(app_row)
+    return ApplicationRead.model_validate(app_row)
+
+
+@router.patch("/{application_id}/stage", response_model=ApplicationRead)
+async def update_application_stage(
+    application_id: uuid.UUID,
+    payload: ApplicationStageUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ApplicationRead:
+    """Move an application to a new pipeline stage and keep Job.status synchronized."""
+    app_row = await db.get(Application, application_id)
+    if app_row is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    prev_status = app_row.status
+    app_row.status = payload.status
+    if payload.status == "submitted" and app_row.submitted_at is None:
+        app_row.submitted_at = datetime.now(timezone.utc)
+    if payload.notes is not None:
+        app_row.notes = payload.notes
+
+    await sync_job_status_from_application(db, app_row)
+    db.add(
+        ApplicationEvent(
+            application_id=app_row.id,
+            event_type="offer"
+            if payload.status == "offer"
+            else "interview"
+            if payload.status == "interview"
+            else "assessment"
+            if payload.status == "assessment"
+            else "rejection"
+            if payload.status == "rejected"
+            else "status_change",
+            summary=f"Stage updated: {prev_status} -> {payload.status}"
+            + (f" ({payload.notes})" if payload.notes else ""),
             occurred_at=datetime.now(timezone.utc),
         )
     )

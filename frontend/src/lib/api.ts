@@ -49,9 +49,17 @@ export interface JobItem {
   salary_range: string | null;
   jd_text: string | null;
   status: string;
+  application_id?: string | null;
+  application_status?: string | null;
+  effective_status?: string | null;
   match_score: number | null;
   evaluation_json: JobEvaluation;
   created_at: string;
+}
+
+export interface PipelineSettings {
+  auto_apply_without_approval: boolean;
+  min_qualified_percent: number;
 }
 
 export interface JobListParams {
@@ -378,6 +386,17 @@ export const api = {
     }),
   listApplications: (status?: string) =>
     apiFetch<ApplicationItem[]>(`/api/applications${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  getPipelineSettings: () => apiFetch<PipelineSettings>("/api/applications/settings"),
+  updatePipelineSettings: (settings: PipelineSettings) =>
+    apiFetch<PipelineSettings>("/api/applications/settings", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    }),
+  updateApplicationStage: (id: string, status: string, notes?: string) =>
+    apiFetch<ApplicationItem>(`/api/applications/${id}/stage`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, notes }),
+    }),
   approveApplication: (id: string) =>
     apiFetch<ApplicationItem>(`/api/applications/${id}/approve`, { method: "POST" }),
   denyApplication: (id: string, reason = "Denied by user in Portal") =>

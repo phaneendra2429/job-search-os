@@ -34,6 +34,9 @@ class JobRead(BaseModel):
     salary_range: str | None = None
     jd_text: str | None = None
     status: str
+    application_id: uuid.UUID | None = None
+    application_status: str | None = None
+    effective_status: str | None = None
     match_score: int | None = None
     evaluation_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
@@ -257,6 +260,19 @@ class ApplicationSubmittedRequest(BaseModel):
 
 class ApplicationDenyRequest(BaseModel):
     reason: str = "Denied by user in Portal"
+
+
+class PipelineSettingsUpdate(BaseModel):
+    auto_apply_without_approval: bool = False
+    min_qualified_percent: int = Field(default=70, ge=0, le=100)
+
+
+class ApplicationStageUpdateRequest(BaseModel):
+    status: str = Field(
+        ...,
+        pattern="^(queued|preparing_docs|filling_form|needs_answers|awaiting_approval|submitting|submitted|assessment|interview|offer|rejected)$",
+    )
+    notes: str | None = None
 
 
 class ApplicationDetailRead(BaseModel):

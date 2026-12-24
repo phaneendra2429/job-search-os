@@ -21,6 +21,7 @@ from app.schemas.dto import (
     JobRead,
     JobStatusUpdate,
 )
+from app.services.status_sync import derive_effective_job_status, get_pipeline_settings
 from app.services.task_queue import complete_task, enqueue_task
 from app.services.url_dedup import canonicalize_url, detect_portal
 
@@ -38,8 +39,6 @@ async def list_jobs(
     db: AsyncSession = Depends(get_db),
 ) -> list[JobRead]:
     conditions = []
-    if status:
-        conditions.append(Job.status == status)
     if source_portal:
         conditions.append(Job.source_portal == source_portal)
     if min_score is not None:
@@ -66,8 +65,29 @@ async def list_jobs(
         stmt = stmt.order_by(Job.created_at.desc())
 
     stmt = stmt.limit(limit)
-    result = await db.execute(stmt)
-    return [JobRead.model_validate(row) for row in result.scalars().all()]
+    jobs = (await db.execute(stmt)).scalars().all()
+    if not jobs:
+        return []
+
+    job_ids = [j.id for j in jobs]
+    app_rows = (
+        await db.execute(select(Application).where(Application.job_id.in_(job_ids)))
+    ).scalars().all()
+    app_by_job = {a.job_id: a for a in app_rows}
+
+    enriched: list[JobRead] = []
+    for row in jobs:
+        app_row = app_by_job.get(row.id)
+        app_status = app_row.status if app_row else None
+        effective = derive_effective_job_status(row.status, app_status)
+        if status and effective != status and row.status != status:
+            continue
+        item = JobRead.model_validate(row)
+        item.application_id = app_row.id if app_row else None
+        item.application_status = app_status
+        item.effective_status = effective
+        enriched.append(item)
+    return enriched
 
 
 @router.post("/import", response_model=JobImportResponse)
@@ -218,8 +238,10 @@ async def submit_job_evaluation(
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
 
+    pipeline_cfg = await get_pipeline_settings(db)
+    threshold = pipeline_cfg["min_qualified_percent"]
     job.match_score = payload.match_score
-    job.status = payload.decision
+    job.status = "qualified" if payload.match_score >= threshold else payload.decision
     job.evaluation_json = {
         "summary": payload.summary,
         "strengths": payload.strengths,

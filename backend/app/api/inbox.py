@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.models.entities import Application, ApplicationEvent, Contact, Job, OutreachMessage
 from app.schemas.dto import ApplicationEventRead, InboxSyncSubmit
 from app.services.campaign_engine import pause_contact_campaigns_on_reply
+from app.services.status_sync import sync_job_status_from_application
 from app.services.task_queue import complete_task, enqueue_task
 
 router = APIRouter(prefix="/api/inbox", tags=["inbox"])
@@ -121,11 +122,12 @@ async def ingest_inbox_events(
         await db.flush()
         created.append(ev)
 
-        # Advance application pipeline stage automatically
+        # Advance application pipeline stage automatically & keep Job.status synced
         if app_id and item.event_type in EVENT_TO_APP_STATUS:
             app_row = await db.get(Application, app_id)
             if app_row:
                 app_row.status = EVENT_TO_APP_STATUS[item.event_type]
+                await sync_job_status_from_application(db, app_row)
 
         # If sender matches a known Contact, log inbound reply and halt automated follow-ups
         if item.sender_email:
