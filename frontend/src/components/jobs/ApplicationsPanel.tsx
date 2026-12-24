@@ -154,19 +154,21 @@ export function ApplicationsPanel({
     (app.status === "awaiting_approval" ||
       (!app.approval_granted && !["submitted", "rejected", "submitting", "assessment", "interview", "offer"].includes(app.status)));
 
-  const visibleApps = showRejected ? apps : apps.filter((a) => a.status !== "rejected");
-  const rejectedCount = apps.filter((a) => a.status === "rejected").length;
+  const rejectedApps = apps.filter((a) => a.status === "rejected");
+  const rejectedCount = rejectedApps.length;
+  const activeApps = apps.filter((a) => a.status !== "rejected");
+  const visibleApps = showRejected ? rejectedApps : activeApps;
 
   // 5 Core Kanban columns + conditional Awaiting Approval when Aggressive mode is OFF
   const kanbanColumns = [
     {
       key: "preparing",
-      label: "1. Queued & Preparing Resume",
+      label: "Preparing Resume",
       statuses: ["queued", "preparing_docs"],
     },
     {
       key: "filling",
-      label: "2. Filling the Form",
+      label: "Filling Form",
       statuses: ["filling_form", "needs_answers"],
     },
     ...(!settings.auto_apply_without_approval
@@ -180,28 +182,19 @@ export function ApplicationsPanel({
       : []),
     {
       key: "submitted",
-      label: "3. Submitted",
+      label: "Submitted",
       statuses: ["submitting", "submitted"],
     },
     {
       key: "progress",
-      label: "4. Assessment / Interview",
+      label: "Assessment / Interview",
       statuses: ["assessment", "interview"],
     },
     {
       key: "offer",
-      label: "5. Offer Letter",
+      label: "Offer Letter",
       statuses: ["offer"],
     },
-    ...(showRejected
-      ? [
-          {
-            key: "rejected",
-            label: "Rejected",
-            statuses: ["rejected"],
-          },
-        ]
-      : []),
   ];
 
   return (
@@ -239,19 +232,17 @@ export function ApplicationsPanel({
             </span>
           </button>
 
-          {rejectedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowRejected((v) => !v)}
-              className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                showRejected
-                  ? "border-rose-500/40 bg-rose-500/10 text-rose-500"
-                  : "border-border bg-muted/50 text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {showRejected ? "Hide Rejected" : `Show Rejected (${rejectedCount})`}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setShowRejected((v) => !v)}
+            className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              showRejected
+                ? "border-rose-500/40 bg-rose-500/15 text-rose-500"
+                : "border-border bg-muted/50 text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {showRejected ? "Back to Pipeline" : `Rejected (${rejectedCount})`}
+          </button>
         </div>
 
         <div className="flex items-center rounded-lg border border-border bg-muted/50 p-0.5">
@@ -299,20 +290,64 @@ export function ApplicationsPanel({
             </Button>
           }
         />
+      ) : showRejected ? (
+        rejectedApps.length === 0 ? (
+          <EmptyState
+            icon={<XCircle className="h-5 w-5" />}
+            title="No rejected applications"
+            description="Denied or rejected applications will appear here when they happen."
+            action={
+              <Button size="sm" variant="secondary" onClick={() => setShowRejected(false)}>
+                Back to Pipeline
+              </Button>
+            }
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {rejectedApps.map((app) => (
+              <div
+                key={app.id}
+                onClick={() => openApplication(app)}
+                className="cursor-pointer space-y-2 rounded-xl border border-rose-500/25 bg-card p-3.5 shadow-sm transition-colors hover:border-rose-500/50"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="line-clamp-2 text-xs font-semibold text-foreground">
+                      {app.job_title || "Untitled Role"}
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                      {app.company_name || "Unknown Company"}
+                    </div>
+                  </div>
+                  <Badge variant="danger" className="text-[10px]">
+                    Rejected
+                  </Badge>
+                </div>
+                {app.notes && (
+                  <p className="line-clamp-2 text-[11px] text-muted-foreground">{app.notes}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        )
       ) : viewMode === "kanban" ? (
-        <div className="flex gap-3 overflow-x-auto pb-2">
+        <div
+          className={`grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 ${
+            kanbanColumns.length === 6 ? "xl:grid-cols-6" : "xl:grid-cols-5"
+          }`}
+        >
           {kanbanColumns.map((col) => {
-            const colApps = visibleApps.filter((a) => col.statuses.includes(a.status));
+            const colApps = activeApps.filter((a) => col.statuses.includes(a.status));
             return (
               <div
                 key={col.key}
-                className="flex min-w-[230px] flex-1 flex-col gap-2.5 rounded-xl border border-border bg-muted/25 p-3"
+                className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-muted/25 p-2.5"
               >
-                <div className="flex items-center justify-between gap-2 pb-1">
-                  <span className="truncate text-xs font-semibold text-foreground">
+                <div className="flex items-center justify-between gap-1.5 pb-1">
+                  <span className="text-[11px] font-semibold leading-tight text-foreground">
                     {col.label}
                   </span>
-                  <span className="rounded-full bg-card px-2 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
+                  <span className="shrink-0 rounded-full bg-card px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
                     {colApps.length}
                   </span>
                 </div>

@@ -25,7 +25,6 @@ import {
   Button,
   Card,
   EmptyState,
-  ScoreBar,
   Skeleton,
 } from "@/components/ui/primitives";
 import { Drawer } from "@/components/ui/Drawer";
@@ -239,6 +238,27 @@ export function JobBoardPanel({
     }
   };
 
+  const [selectionApplying, setSelectionApplying] = useState(false);
+
+  const handleApplyQualified = async () => {
+    setSelectionApplying(true);
+    try {
+      const res = await api.applyQualified();
+      toast(`Queued ${res.queued_applications} qualified job(s)`, {
+        description: `Threshold: ${res.threshold}% · Archived ${res.archived_count} below threshold.`,
+      });
+      setSelectedIds(new Set());
+      await loadJobs();
+      if (res.queued_applications > 0) {
+        onSwitchToApplications?.();
+      }
+    } catch {
+      toast("Failed to apply qualified jobs", { type: "error" });
+    } finally {
+      setSelectionApplying(false);
+    }
+  };
+
   const handleQueueApply = async () => {
     if (selectedIds.size === 0) return;
     try {
@@ -309,52 +329,9 @@ export function JobBoardPanel({
 
   return (
     <div className="space-y-4">
-      {/* Top Action Strip — No duplicate Delete Selected button */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          Showing <span className="font-mono font-semibold text-foreground">{jobs.length}</span>{" "}
-          job(s) · Min Qualified threshold:{" "}
-          <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-            {pipelineSettings.min_qualified_percent}%
-          </span>
-        </p>
-        <div className="flex items-center gap-2">
-          <div className="flex items-center rounded-lg border border-border bg-muted/50 p-0.5">
-            <button
-              type="button"
-              onClick={() => setAndPersistView("cards")}
-              className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                viewMode === "cards"
-                  ? "bg-card text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              Cards
-            </button>
-            <button
-              type="button"
-              onClick={() => setAndPersistView("list")}
-              className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                viewMode === "list"
-                  ? "bg-card text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <List className="h-3.5 w-3.5" />
-              List
-            </button>
-          </div>
-          <Button size="sm" onClick={() => setImportOpen(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            Import URLs
-          </Button>
-        </div>
-      </div>
-
-      {/* Search, Filter & Sort Toolbar */}
+      {/* Single Clean Toolbar: Search on left | Apply Qualified, Filter, Sort, Cards|List, Import URLs on right */}
       <div ref={toolbarRef} className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="relative flex-1 min-w-[220px] max-w-md">
+        <div className="relative min-w-[200px] flex-1 max-w-sm">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             value={searchQuery}
@@ -365,6 +342,16 @@ export function JobBoardPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={selectionApplying}
+            onClick={handleApplyQualified}
+          >
+            <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+            {selectionApplying ? "Queueing..." : "Apply Qualified"}
+          </Button>
+
           {/* Filter Dropdown */}
           <div className="relative">
             <Button
@@ -522,6 +509,38 @@ export function JobBoardPanel({
               </div>
             )}
           </div>
+
+          <div className="flex items-center rounded-lg border border-border bg-muted/50 p-0.5">
+            <button
+              type="button"
+              onClick={() => setAndPersistView("cards")}
+              className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                viewMode === "cards"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Cards
+            </button>
+            <button
+              type="button"
+              onClick={() => setAndPersistView("list")}
+              className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                viewMode === "list"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              List
+            </button>
+          </div>
+
+          <Button size="sm" onClick={() => setImportOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            Import URLs
+          </Button>
         </div>
       </div>
 
@@ -619,14 +638,11 @@ export function JobBoardPanel({
                   </div>
                 </div>
 
-                <div className="space-y-1.5 border-t border-border pt-2.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-muted-foreground">Qualified %</span>
-                    {renderQualifiedPill(job.match_score)}
-                  </div>
-                  {job.match_score !== null && (
-                    <ScoreBar score={job.match_score} />
-                  )}
+                <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px]">
+                  <span className="truncate font-mono text-muted-foreground">
+                    {job.salary_range || "Salary N/A"}
+                  </span>
+                  {renderQualifiedPill(job.match_score)}
                 </div>
               </div>
             );
@@ -647,6 +663,7 @@ export function JobBoardPanel({
                   />
                 </th>
                 <th className="px-4 py-3">Role &amp; Company</th>
+                <th className="px-4 py-3">Salary</th>
                 <th className="px-4 py-3">Portal</th>
                 <th className="px-4 py-3">Qualified %</th>
                 <th className="px-4 py-3">Status</th>
@@ -683,18 +700,14 @@ export function JobBoardPanel({
                         {job.location ? ` · ${job.location}` : ""}
                       </div>
                     </td>
+                    <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
+                      {job.salary_range || "Salary N/A"}
+                    </td>
                     <td className="px-4 py-3">
                       <Badge>{job.source_portal || "other"}</Badge>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        {renderQualifiedPill(job.match_score)}
-                        {job.match_score !== null && (
-                          <div className="hidden w-16 sm:block">
-                            <ScoreBar score={job.match_score} />
-                          </div>
-                        )}
-                      </div>
+                      {renderQualifiedPill(job.match_score)}
                     </td>
                     <td className="px-4 py-3">
                       <Badge variant={badge.variant}>{badge.label}</Badge>
@@ -705,6 +718,22 @@ export function JobBoardPanel({
             </tbody>
           </table>
         </Card>
+      )}
+
+      {/* Subtle footer count */}
+      {!loading && jobs.length > 0 && (
+        <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
+          <span>
+            Showing <span className="font-mono font-medium text-foreground">{jobs.length}</span>{" "}
+            job(s)
+          </span>
+          <span>
+            Min qualified threshold:{" "}
+            <span className="font-mono font-medium text-foreground">
+              {pipelineSettings.min_qualified_percent}%
+            </span>
+          </span>
+        </div>
       )}
 
       {/* Batch Import Drawer */}

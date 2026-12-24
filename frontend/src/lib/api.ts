@@ -384,6 +384,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ job_ids }),
     }),
+  applyQualified: () =>
+    apiFetch<{ queued_applications: number; archived_count: number; threshold: number }>(
+      "/api/jobs/apply-qualified",
+      { method: "POST" }
+    ),
   listApplications: (status?: string) =>
     apiFetch<ApplicationItem[]>(`/api/applications${status ? `?status=${encodeURIComponent(status)}` : ""}`),
   getPipelineSettings: () => apiFetch<PipelineSettings>("/api/applications/settings"),

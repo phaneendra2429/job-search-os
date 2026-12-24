@@ -313,6 +313,49 @@ async def select_jobs_for_application(
     return {"queued_applications": queued}
 
 
+@router.post("/apply-qualified")
+async def apply_qualified_jobs(db: AsyncSession = Depends(get_db)) -> dict[str, int]:
+    """Queue all unapplied jobs >= min_qualified_percent and archive those below as filtered_out."""
+    cfg = await get_pipeline_settings(db)
+    threshold = int(cfg["min_qualified_percent"])
+
+    jobs = (await db.execute(select(Job))).scalars().all()
+    existing_app_job_ids = set(
+        (await db.execute(select(Application.job_id))).scalars().all()
+    )
+
+    queued = 0
+    archived = 0
+    for job in jobs:
+        if job.id in existing_app_job_ids:
+            continue
+        if job.match_score is None:
+            continue
+        if job.match_score >= threshold:
+            job.status = "selected"
+            app_row = Application(job_id=job.id, status="queued")
+            db.add(app_row)
+            await db.flush()
+            await enqueue_task(
+                db,
+                skill_name="resume-building",
+                task_type="generate_resume",
+                payload={"job_id": str(job.id), "application_id": str(app_row.id)},
+                priority=40,
+            )
+            queued += 1
+        elif job.status not in {"filtered_out", "rejected"}:
+            job.status = "filtered_out"
+            archived += 1
+
+    await db.commit()
+    return {
+        "queued_applications": queued,
+        "archived_count": archived,
+        "threshold": threshold,
+    }
+
+
 @router.get("/companies/list", response_model=list[CompanyRead])
 async def list_companies(db: AsyncSession = Depends(get_db)) -> list[CompanyRead]:
     result = await db.execute(select(Company).order_by(Company.is_target_company.desc(), Company.name.asc()))

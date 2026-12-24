@@ -157,3 +157,50 @@ async def test_aggressive_apply_auto_submits_but_pauses_on_unknown_questions(
         )
     ).scalars().all()
     assert len(submit_tasks) >= 1
+
+
+@pytest.mark.asyncio
+async def test_apply_qualified_queues_above_threshold_and_archives_below(
+    client: AsyncClient,
+) -> None:
+    await client.put(
+        "/api/applications/settings",
+        json={"auto_apply_without_approval": False, "min_qualified_percent": 75},
+    )
+    imp = await client.post(
+        "/api/jobs/import",
+        json={
+            "urls": [
+                "https://boards.greenhouse.io/aq/good",
+                "https://boards.greenhouse.io/aq/low",
+            ],
+            "source_portal": "greenhouse",
+        },
+    )
+    good_id = imp.json()["imported_jobs"][0]["id"]
+    low_id = imp.json()["imported_jobs"][1]["id"]
+    await client.post(
+        f"/api/jobs/{good_id}/evaluation",
+        json={"match_score": 88, "decision": "qualified", "summary": "Great fit"},
+    )
+    await client.post(
+        f"/api/jobs/{low_id}/evaluation",
+        json={"match_score": 52, "decision": "qualified", "summary": "Low fit"},
+    )
+
+    res = await client.post("/api/jobs/apply-qualified")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["threshold"] == 75
+    assert body["queued_applications"] == 1
+    assert body["archived_count"] == 1
+
+    # Second call should be a clean no-op
+    res2 = await client.post("/api/jobs/apply-qualified")
+    assert res2.status_code == 200
+    assert res2.json()["queued_applications"] == 0
+    assert res2.json()["archived_count"] == 0
+
+    jobs = {j["id"]: j for j in (await client.get("/api/jobs")).json()}
+    assert jobs[good_id]["application_status"] == "queued"
+    assert jobs[low_id]["status"] == "filtered_out"
