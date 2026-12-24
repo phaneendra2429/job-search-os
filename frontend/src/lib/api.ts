@@ -128,6 +128,15 @@ export interface ContactItem {
   email: string | null;
   outreach_status: string;
   messages: OutreachMessageItem[];
+  active_enrollment?: {
+    enrollment_id: string;
+    campaign_id: string;
+    campaign_name: string;
+    status: string;
+    current_node_id: string;
+    current_stage_label: string;
+    can_unenroll: boolean;
+  } | null;
   created_at: string;
 }
 
@@ -532,6 +541,14 @@ export const api = {
   resumeEnrollment: (enrollmentId: string) =>
     apiFetch<{ status: string }>(`/api/campaigns/enrollments/${enrollmentId}/resume`, {
       method: "POST",
+    }),
+  unenrollEnrollment: (enrollmentId: string) =>
+    apiFetch<{ unenrolled: boolean }>(`/api/campaigns/enrollments/${enrollmentId}`, {
+      method: "DELETE",
+    }),
+  deleteContact: (contactId: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/outreach/contacts/${contactId}`, {
+      method: "DELETE",
     }),
   triggerCampaignTick: () =>
     apiFetch<{ delays_advanced: number; timeouts_routed_no: number; tasks_queued: number }>(

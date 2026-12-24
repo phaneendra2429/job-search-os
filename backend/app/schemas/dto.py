@@ -350,6 +350,7 @@ class ContactRead(BaseModel):
 class ContactDetailRead(ContactRead):
     company_name: str | None = None
     messages: list[OutreachMessageRead] = Field(default_factory=list)
+    active_enrollment: dict[str, Any] | None = None
 
 
 class ContactCreateItem(BaseModel):

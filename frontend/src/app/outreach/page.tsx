@@ -23,6 +23,8 @@ import {
   Search,
   Send,
   SlidersHorizontal,
+  Trash2,
+  UserMinus,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -185,6 +187,8 @@ function OutreachHubContent() {
   const [bulkEnrolling, setBulkEnrolling] = useState(false);
   const [showAdvancedInstructions, setShowAdvancedInstructions] = useState(false);
   const [activeContact, setActiveContact] = useState<ContactItem | null>(null);
+  const [confirmDeleteContact, setConfirmDeleteContact] = useState<ContactItem | null>(null);
+  const [deletingContact, setDeletingContact] = useState(false);
   const [limits, setLimits] = useState<OutreachLimits>(DEFAULT_LIMITS);
   const [ticking, setTicking] = useState(false);
   const [syncingConnections, setSyncingConnections] = useState(false);
@@ -477,6 +481,47 @@ function OutreachHubContent() {
         : "Contact is already enrolled in its campaign"
     );
     await loadAll();
+  };
+
+  const handlePauseContactSequence = async (enrollmentId: string) => {
+    await api.pauseEnrollment(enrollmentId);
+    toast("Campaign sequence paused for this contact", { type: "warning" });
+    await loadAll();
+  };
+
+  const handleResumeContactSequence = async (enrollmentId: string) => {
+    await api.resumeEnrollment(enrollmentId);
+    toast("Campaign sequence resumed");
+    await loadAll();
+  };
+
+  const handleUnenrollContact = async (enrollmentId: string) => {
+    try {
+      await api.unenrollEnrollment(enrollmentId);
+      toast("Contact unenrolled from campaign");
+      await loadAll();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not unenroll contact", {
+        type: "error",
+      });
+    }
+  };
+
+  const handleConfirmDeleteContact = async () => {
+    if (!confirmDeleteContact) return;
+    setDeletingContact(true);
+    try {
+      await api.deleteContact(confirmDeleteContact.id);
+      toast(`Deleted ${confirmDeleteContact.full_name}`);
+      if (activeContact?.id === confirmDeleteContact.id) {
+        setActiveContact(null);
+      }
+      setSelectedContactIds((prev) => prev.filter((id) => id !== confirmDeleteContact.id));
+      setConfirmDeleteContact(null);
+      await loadAll();
+    } finally {
+      setDeletingContact(false);
+    }
   };
 
   const handleDraftMessage = async (autoApprove: boolean) => {
@@ -1250,12 +1295,79 @@ function OutreachHubContent() {
         </div>
       )}
 
+      {/* Delete Contact Confirmation Modal */}
+      {confirmDeleteContact && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-contact-modal-title"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-6 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-500">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h3
+                  id="delete-contact-modal-title"
+                  className="text-base font-semibold text-foreground"
+                >
+                  Delete Contact?
+                </h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  This will permanently delete{" "}
+                  <strong className="text-foreground">{confirmDeleteContact.full_name}</strong>{" "}
+                  along with their campaign enrollments, step events, action logs, and outreach
+                  messages. Related companies and jobs will remain intact.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setConfirmDeleteContact(null)}
+                disabled={deletingContact}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={handleConfirmDeleteContact}
+                disabled={deletingContact}
+              >
+                {deletingContact ? "Deleting..." : "Delete Contact"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Dripify Sequence Step Timeline Drawer */}
       <Drawer
         open={Boolean(activeContact)}
         onClose={() => setActiveContact(null)}
         title={activeContact?.full_name || "Contact Sequence"}
         subtitle={`${activeContact?.title || activeContact?.role_category || ""}${activeContact?.company_name ? ` · ${activeContact.company_name}` : ""}`}
+        footer={
+          activeContact ? (
+            <div className="flex items-center justify-between gap-2">
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => setConfirmDeleteContact(activeContact)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete Contact
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setActiveContact(null)}>
+                Close
+              </Button>
+            </div>
+          ) : undefined
+        }
       >
         {activeContact && (
           <div className="space-y-6">
@@ -1265,15 +1377,84 @@ function OutreachHubContent() {
                 {activeContact.outreach_status}
               </Badge>
               {activeContact.email && <Badge>{activeContact.email}</Badge>}
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => handleEnrollContact(activeContact.id)}
-              >
-                <RefreshCw className="h-3 w-3" />
-                Enroll in Role Campaign
-              </Button>
+              {!activeContact.active_enrollment && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => handleEnrollContact(activeContact.id)}
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Enroll in Role Campaign
+                </Button>
+              )}
             </div>
+
+            {/* Active Campaign Enrollment Controls */}
+            {activeContact.active_enrollment && (() => {
+              const enr = activeContact.active_enrollment;
+              const isPaused =
+                enr.status === "paused_manual" || enr.status === "paused_replied";
+              return (
+                <div className="space-y-3 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-foreground">{enr.campaign_name}</div>
+                      <div className="mt-0.5 text-muted-foreground">
+                        Current stage:{" "}
+                        <span className="font-medium text-foreground">
+                          {enr.current_stage_label}
+                        </span>
+                      </div>
+                    </div>
+                    <Badge
+                      variant={
+                        enr.status === "paused_replied" || enr.status === "paused_manual"
+                          ? "warning"
+                          : enr.status === "completed"
+                          ? "success"
+                          : "info"
+                      }
+                    >
+                      {enr.status}
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {enr.status !== "completed" &&
+                      (isPaused ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => handleResumeContactSequence(enr.enrollment_id)}
+                        >
+                          <PlayCircle className="h-3.5 w-3.5" />
+                          Resume Sequence
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => handlePauseContactSequence(enr.enrollment_id)}
+                        >
+                          <PauseCircle className="h-3.5 w-3.5" />
+                          Pause Sequence
+                        </Button>
+                      ))}
+
+                    {enr.can_unenroll && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleUnenrollContact(enr.enrollment_id)}
+                      >
+                        <UserMinus className="h-3.5 w-3.5" />
+                        Unenroll
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="space-y-3">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">

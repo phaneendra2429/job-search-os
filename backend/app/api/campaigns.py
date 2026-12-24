@@ -5,7 +5,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import distinct, func, select
+from sqlalchemy import delete, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -285,6 +285,48 @@ async def resume_enrollment(
     enr.status = "active"
     await db.commit()
     return {"status": enr.status}
+
+
+@router.delete("/enrollments/{enrollment_id}")
+async def unenroll_contact(
+    enrollment_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, bool]:
+    """Unenroll a contact only while still at Start or the first action node with no completed steps."""
+    enr = await db.get(CampaignEnrollment, enrollment_id)
+    if enr is None:
+        raise HTTPException(status_code=404, detail="Enrollment not found")
+    camp = await db.get(Campaign, enr.campaign_id)
+    wf = (camp.workflow_json if camp else None) or {}
+    edges = wf.get("edges", [])
+    first_after_start = next(
+        (e.get("target") for e in edges if e.get("source") == "start"),
+        None,
+    )
+    if enr.current_node_id not in {"start", first_after_start}:
+        raise HTTPException(
+            status_code=400,
+            detail="Contact has already progressed past the first stage and cannot be unenrolled.",
+        )
+    completed_non_start = (
+        await db.scalar(
+            select(func.count(CampaignStepEvent.id)).where(
+                CampaignStepEvent.enrollment_id == enr.id,
+                CampaignStepEvent.node_id != "start",
+                CampaignStepEvent.action_status == "completed",
+            )
+        )
+        or 0
+    )
+    if completed_non_start > 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Contact has already completed a campaign step and cannot be unenrolled.",
+        )
+    await db.execute(delete(CampaignStepEvent).where(CampaignStepEvent.enrollment_id == enr.id))
+    await db.execute(delete(CampaignEnrollment).where(CampaignEnrollment.id == enr.id))
+    await db.commit()
+    return {"unenrolled": True}
 
 
 @router.get("/{campaign_id}")

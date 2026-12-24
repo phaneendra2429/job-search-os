@@ -5,12 +5,15 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.models.entities import (
     AgentTask,
+    Campaign,
+    CampaignEnrollment,
+    CampaignStepEvent,
     Company,
     Contact,
     Job,
@@ -195,6 +198,45 @@ async def list_contacts(
                 .order_by(OutreachMessage.created_at.asc())
             )
         ).scalars().all()
+        enr = await db.scalar(
+            select(CampaignEnrollment)
+            .where(CampaignEnrollment.contact_id == c.id)
+            .order_by(CampaignEnrollment.enrolled_at.desc())
+            .limit(1)
+        )
+        enr_info: dict[str, Any] | None = None
+        if enr is not None:
+            camp = await db.get(Campaign, enr.campaign_id)
+            wf = (camp.workflow_json if camp else None) or {}
+            nodes = wf.get("nodes", [])
+            edges = wf.get("edges", [])
+            first_after_start = next(
+                (e.get("target") for e in edges if e.get("source") == "start"),
+                None,
+            )
+            node_map = {n.get("id"): n for n in nodes}
+            cur_node = node_map.get(enr.current_node_id) or {}
+            cur_label = (cur_node.get("data") or {}).get("label", enr.current_node_id)
+            in_first_stage = enr.current_node_id in {"start", first_after_start}
+            completed_non_start = (
+                await db.scalar(
+                    select(func.count(CampaignStepEvent.id)).where(
+                        CampaignStepEvent.enrollment_id == enr.id,
+                        CampaignStepEvent.node_id != "start",
+                        CampaignStepEvent.action_status == "completed",
+                    )
+                )
+                or 0
+            )
+            enr_info = {
+                "enrollment_id": str(enr.id),
+                "campaign_id": str(enr.campaign_id),
+                "campaign_name": camp.name if camp else "Campaign",
+                "status": enr.status,
+                "current_node_id": enr.current_node_id,
+                "current_stage_label": cur_label,
+                "can_unenroll": bool(in_first_stage and completed_non_start == 0),
+            }
         results.append(
             ContactDetailRead(
                 id=c.id,
@@ -209,9 +251,29 @@ async def list_contacts(
                 created_at=c.created_at,
                 company_name=company.name if company else None,
                 messages=[OutreachMessageRead.model_validate(m) for m in msgs],
+                active_enrollment=enr_info,
             )
         )
     return results
+
+
+@router.delete("/contacts/{contact_id}")
+async def delete_contact(
+    contact_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, bool]:
+    """Hard-delete a contact along with its enrollments, events, action logs, and messages."""
+    contact = await db.get(Contact, contact_id)
+    if contact is None:
+        raise HTTPException(status_code=404, detail="Contact not found")
+
+    await db.execute(delete(CampaignStepEvent).where(CampaignStepEvent.contact_id == contact_id))
+    await db.execute(delete(CampaignEnrollment).where(CampaignEnrollment.contact_id == contact_id))
+    await db.execute(delete(LinkedInActionLog).where(LinkedInActionLog.contact_id == contact_id))
+    await db.execute(delete(OutreachMessage).where(OutreachMessage.contact_id == contact_id))
+    await db.execute(delete(Contact).where(Contact.id == contact_id))
+    await db.commit()
+    return {"deleted": True}
 
 
 DEFAULT_DISCOVERY_SETTINGS: dict[str, Any] = {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -235,3 +236,72 @@ async def test_reply_pauses_only_that_contact_and_caps_update(
     assert len(stage_rows) == 2
     assert all(r.get("passed_at") for r in stage_rows)
     assert stage_rows[0]["passed_at"] >= stage_rows[1]["passed_at"]
+
+
+@pytest.mark.asyncio
+async def test_contact_pause_unenroll_and_delete(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    await client.post(
+        "/api/outreach/contacts/batch",
+        json={
+            "company_name": "Delta Co",
+            "contacts": [
+                {
+                    "full_name": "Stage One Contact",
+                    "role_category": "recruiter",
+                    "linkedin_url": "https://www.linkedin.com/in/stage-one/",
+                },
+                {
+                    "full_name": "Progressed Contact",
+                    "role_category": "recruiter",
+                    "linkedin_url": "https://www.linkedin.com/in/progressed-one/",
+                },
+            ],
+        },
+    )
+
+    list_res = await client.get("/api/outreach/contacts")
+    assert list_res.status_code == 200
+    by_name = {c["full_name"]: c for c in list_res.json()}
+
+    s1 = by_name["Stage One Contact"]
+    assert s1["active_enrollment"] is not None
+    assert s1["active_enrollment"]["can_unenroll"] is True
+    s1_enr_id = s1["active_enrollment"]["enrollment_id"]
+
+    # Pause & Resume works
+    p_res = await client.post(f"/api/campaigns/enrollments/{s1_enr_id}/pause")
+    assert p_res.status_code == 200
+    assert p_res.json()["status"] == "paused_manual"
+    r_res = await client.post(f"/api/campaigns/enrollments/{s1_enr_id}/resume")
+    assert r_res.status_code == 200
+    assert r_res.json()["status"] == "active"
+
+    # Unenroll succeeds while in first stage
+    u_res = await client.delete(f"/api/campaigns/enrollments/{s1_enr_id}")
+    assert u_res.status_code == 200
+    assert u_res.json()["unenrolled"] is True
+
+    # Progressed contact past first stage cannot be unenrolled (400)
+    prog = by_name["Progressed Contact"]
+    prog_enr_id = prog["active_enrollment"]["enrollment_id"]
+    enr = (
+        await db_session.execute(
+            select(CampaignEnrollment).where(CampaignEnrollment.id == uuid.UUID(prog_enr_id))
+        )
+    ).scalar_one()
+    enr.current_node_id = "some_later_node"
+    await db_session.commit()
+    u_fail = await client.delete(f"/api/campaigns/enrollments/{prog_enr_id}")
+    assert u_fail.status_code == 400
+
+    # Delete contact hard-deletes contact + enrollments
+    del_res = await client.delete(f"/api/outreach/contacts/{prog['id']}")
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] is True
+
+    after = await client.get("/api/outreach/contacts")
+    remaining_ids = {c["id"] for c in after.json()}
+    assert prog["id"] not in remaining_ids
+    assert s1["id"] in remaining_ids
