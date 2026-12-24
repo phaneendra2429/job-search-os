@@ -234,6 +234,7 @@ export interface StageContactItem {
   is_current_stage: boolean;
   connected_at: string | null;
   next_action_at: string | null;
+  passed_at?: string | null;
 }
 
 export interface DiscoverySettings {

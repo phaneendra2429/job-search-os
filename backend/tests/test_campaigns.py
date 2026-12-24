@@ -231,4 +231,7 @@ async def test_reply_pauses_only_that_contact_and_caps_update(
         f"/api/campaigns/{emp_camp.id}/stages/{start_node}/contacts"
     )
     assert stage_res.status_code == 200
-    assert len(stage_res.json()) == 2
+    stage_rows = stage_res.json()
+    assert len(stage_rows) == 2
+    assert all(r.get("passed_at") for r in stage_rows)
+    assert stage_rows[0]["passed_at"] >= stage_rows[1]["passed_at"]

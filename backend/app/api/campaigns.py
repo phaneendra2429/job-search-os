@@ -343,16 +343,21 @@ async def get_stage_contacts(
     db: AsyncSession = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """List contacts currently at OR who have passed through a specific flowchart node."""
-    event_enr_ids = set(
-        (
-            await db.execute(
-                select(distinct(CampaignStepEvent.enrollment_id)).where(
-                    CampaignStepEvent.campaign_id == campaign_id,
-                    CampaignStepEvent.node_id == node_id,
-                )
+    event_rows = (
+        await db.execute(
+            select(
+                CampaignStepEvent.enrollment_id,
+                func.max(CampaignStepEvent.occurred_at),
             )
-        ).scalars().all()
-    )
+            .where(
+                CampaignStepEvent.campaign_id == campaign_id,
+                CampaignStepEvent.node_id == node_id,
+            )
+            .group_by(CampaignStepEvent.enrollment_id)
+        )
+    ).all()
+    passed_at_by_enr: dict[uuid.UUID, Any] = {row[0]: row[1] for row in event_rows}
+    event_enr_ids = set(passed_at_by_enr.keys())
     current_rows = (
         await db.execute(
             select(CampaignEnrollment).where(
@@ -368,9 +373,7 @@ async def get_stage_contacts(
 
     enrollments = (
         await db.execute(
-            select(CampaignEnrollment)
-            .where(CampaignEnrollment.id.in_(all_ids))
-            .order_by(CampaignEnrollment.updated_at.desc())
+            select(CampaignEnrollment).where(CampaignEnrollment.id.in_(all_ids))
         )
     ).scalars().all()
 
@@ -380,6 +383,7 @@ async def get_stage_contacts(
         if not contact:
             continue
         company = await db.get(Company, contact.company_id) if contact.company_id else None
+        passed_dt = passed_at_by_enr.get(enr.id) or enr.updated_at
         results.append(
             {
                 "enrollment_id": str(enr.id),
@@ -393,6 +397,8 @@ async def get_stage_contacts(
                 "is_current_stage": enr.current_node_id == node_id,
                 "connected_at": enr.connected_at.isoformat() if enr.connected_at else None,
                 "next_action_at": enr.next_action_at.isoformat() if enr.next_action_at else None,
+                "passed_at": passed_dt.isoformat() if passed_dt else None,
             }
         )
+    results.sort(key=lambda r: r["passed_at"] or "", reverse=True)
     return results

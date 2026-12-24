@@ -229,11 +229,15 @@ export function CampaignFlowchart({
   stagesAnalytics,
   onSave,
   onReset,
+  onDirtyChange,
+  saveRef,
 }: {
   campaign: CampaignItem;
   stagesAnalytics?: CampaignStageAnalytics[];
   onSave: (workflow: { nodes: CampaignWorkflowNode[]; edges: CampaignWorkflowEdge[] }) => Promise<void>;
   onReset: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
+  saveRef?: React.MutableRefObject<(() => Promise<void>) | null>;
 }) {
   const analyticsMap = useMemo(() => {
     const map: Record<string, CampaignStageAnalytics> = {};
@@ -296,12 +300,22 @@ export function CampaignFlowchart({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [newNodeType, setNewNodeType] = useState("message");
+  const [dirty, setDirty] = useState(false);
+
+  const markDirty = useCallback(
+    (next: boolean) => {
+      setDirty(next);
+      onDirtyChange?.(next);
+    },
+    [onDirtyChange]
+  );
 
   useEffect(() => {
     setNodes(buildNodes(campaign.workflow_json?.nodes || []));
     setEdges(buildEdges(campaign.workflow_json?.edges || []));
     setSelectedNodeId(null);
-  }, [campaign.id, campaign.updated_at, buildNodes, buildEdges, campaign.workflow_json, setNodes, setEdges]);
+    markDirty(false);
+  }, [campaign.id, campaign.updated_at, buildNodes, buildEdges, campaign.workflow_json, setNodes, setEdges, markDirty]);
 
   const nodeTypes = useMemo(() => ({ campaignNode: CampaignNodeCard }), []);
 
@@ -322,8 +336,9 @@ export function CampaignFlowchart({
           eds
         )
       );
+      markDirty(true);
     },
-    [setEdges]
+    [setEdges, markDirty]
   );
 
   const selectedNode = useMemo(
@@ -336,6 +351,7 @@ export function CampaignFlowchart({
     setNodes((nds) =>
       nds.map((n) => (n.id === selectedNodeId ? { ...n, data: { ...n.data, ...patch } } : n))
     );
+    markDirty(true);
   };
 
   const deleteSelectedNode = () => {
@@ -345,6 +361,7 @@ export function CampaignFlowchart({
       eds.filter((e) => e.source !== selectedNodeId && e.target !== selectedNodeId)
     );
     setSelectedNodeId(null);
+    markDirty(true);
   };
 
   const handleAddNode = () => {
@@ -372,9 +389,10 @@ export function CampaignFlowchart({
       },
     ]);
     setSelectedNodeId(id);
+    markDirty(true);
   };
 
-  const handleSave = async () => {
+  const handleSave = useCallback(async () => {
     setSaving(true);
     try {
       const cleanNodes: CampaignWorkflowNode[] = nodes.map((n) => ({
@@ -398,10 +416,20 @@ export function CampaignFlowchart({
         label: typeof e.label === "string" ? e.label : undefined,
       }));
       await onSave({ nodes: cleanNodes, edges: cleanEdges });
+      markDirty(false);
     } finally {
       setSaving(false);
     }
-  };
+  }, [nodes, edges, onSave, markDirty]);
+
+  useEffect(() => {
+    if (saveRef) {
+      saveRef.current = handleSave;
+    }
+    return () => {
+      if (saveRef) saveRef.current = null;
+    };
+  }, [saveRef, handleSave]);
 
   return (
     <div className="space-y-3">
@@ -429,6 +457,7 @@ export function CampaignFlowchart({
         </div>
 
         <div className="flex items-center gap-2">
+          {dirty && <Badge variant="warning">Unsaved changes</Badge>}
           <Button size="sm" variant="ghost" onClick={onReset}>
             <RotateCcw className="h-3.5 w-3.5" />
             Reset Default
@@ -446,12 +475,20 @@ export function CampaignFlowchart({
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
+          onNodesChange={(changes) => {
+            onNodesChange(changes);
+            if (Array.isArray(changes) && changes.some((c) => c.type === "remove")) markDirty(true);
+          }}
+          onEdgesChange={(changes) => {
+            onEdgesChange(changes);
+            if (Array.isArray(changes) && changes.some((c) => c.type === "remove")) markDirty(true);
+          }}
+          onNodeDragStop={() => markDirty(true)}
           onConnect={onConnect}
           onNodeClick={(_, node) => setSelectedNodeId(node.id)}
+          minZoom={0.2}
           fitView
-          fitViewOptions={{ padding: 0.2 }}
+          fitViewOptions={{ padding: 0.15 }}
         >
           <Background gap={20} size={1} color="rgba(148,163,184,0.18)" />
           <Controls className="!rounded-lg !border !border-border !bg-card" />

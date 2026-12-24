@@ -1,12 +1,15 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  AlertTriangle,
   Award,
   BarChart3,
   Building2,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Eye,
   GitBranch,
@@ -48,6 +51,10 @@ import { CampaignFlowchart } from "@/components/outreach/CampaignFlowchart";
 import { CampaignStageDashboard } from "@/components/outreach/CampaignStageDashboard";
 
 type OutreachTab = "campaigns" | "dashboard" | "contacts" | "limits";
+type PendingNav =
+  | { kind: "campaign"; id: string }
+  | { kind: "tab"; tab: OutreachTab }
+  | null;
 
 const DEFAULT_LIMITS: OutreachLimits = {
   linkedin_daily_connection_cap: 12,
@@ -83,6 +90,15 @@ const ROLE_TABS = [
   { key: "employee", label: "Employees" },
 ];
 
+const STATUS_OPTIONS = [
+  { value: "", label: "All Statuses" },
+  { value: "discovered", label: "Discovered" },
+  { value: "queued", label: "Queued" },
+  { value: "connected", label: "Connected" },
+  { value: "replied", label: "Replied" },
+  { value: "paused", label: "Paused" },
+];
+
 const PAGE_TABS: { key: OutreachTab; label: string; icon: React.ReactNode }[] = [
   {
     key: "campaigns",
@@ -106,6 +122,43 @@ const PAGE_TABS: { key: OutreachTab; label: string; icon: React.ReactNode }[] = 
   },
 ];
 
+function ToggleSwitch({
+  checked,
+  onChange,
+  label,
+  tone = "primary",
+}: {
+  checked: boolean;
+  onChange: () => void;
+  label: string;
+  tone?: "primary" | "emerald";
+}) {
+  const activeBg = tone === "emerald" ? "bg-emerald-500" : "bg-primary";
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={onChange}
+      className="flex cursor-pointer items-center gap-2 rounded-lg border border-transparent py-0.5 text-[11px] font-medium text-foreground transition-colors hover:text-primary"
+    >
+      <span
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+          checked ? activeBg : "bg-muted-foreground/30"
+        }`}
+      >
+        <span
+          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+            checked ? "translate-x-4.5" : "translate-x-0.5"
+          }`}
+          style={{ transform: checked ? "translateX(19px)" : "translateX(2px)" }}
+        />
+      </span>
+      <span className={checked ? "text-foreground" : "text-muted-foreground"}>{label}</span>
+    </button>
+  );
+}
+
 function OutreachHubContent() {
   const { toast } = useApp();
   const router = useRouter();
@@ -116,10 +169,6 @@ function OutreachHubContent() {
       ? rawTab
       : "campaigns";
 
-  const setActiveTab = (tab: OutreachTab) => {
-    router.replace(`/outreach?tab=${tab}`, { scroll: false });
-  };
-
   const [campaigns, setCampaigns] = useState<CampaignItem[]>([]);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [analytics, setAnalytics] = useState<CampaignAnalyticsOverview | null>(null);
@@ -129,10 +178,22 @@ function OutreachHubContent() {
     useState<DiscoverySettings>(DEFAULT_DISCOVERY);
   const [loading, setLoading] = useState(true);
   const [roleFilter, setRoleFilter] = useState("");
+  const [contactSearch, setContactSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "name">("newest");
+  const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
+  const [bulkEnrolling, setBulkEnrolling] = useState(false);
+  const [showAdvancedInstructions, setShowAdvancedInstructions] = useState(false);
   const [activeContact, setActiveContact] = useState<ContactItem | null>(null);
   const [limits, setLimits] = useState<OutreachLimits>(DEFAULT_LIMITS);
   const [ticking, setTicking] = useState(false);
   const [syncingConnections, setSyncingConnections] = useState(false);
+
+  // Unsaved flowchart changes guard
+  const [flowchartDirty, setFlowchartDirty] = useState(false);
+  const flowchartSaveRef = useRef<(() => Promise<void>) | null>(null);
+  const [pendingNav, setPendingNav] = useState<PendingNav>(null);
+  const [savingAndSwitching, setSavingAndSwitching] = useState(false);
 
   // Trigger discovery
   const [discoverCompany, setDiscoverCompany] = useState("");
@@ -141,6 +202,51 @@ function OutreachHubContent() {
   const [channel, setChannel] = useState<"linkedin" | "email">("linkedin");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
+
+  const applyNav = useCallback(
+    (nav: PendingNav) => {
+      if (!nav) return;
+      if (nav.kind === "campaign") {
+        setSelectedCampaignId(nav.id);
+      } else {
+        router.replace(`/outreach?tab=${nav.tab}`, { scroll: false });
+      }
+      setFlowchartDirty(false);
+      setPendingNav(null);
+    },
+    [router]
+  );
+
+  const requestTabChange = (tab: OutreachTab) => {
+    if (tab === activeTab) return;
+    if (activeTab === "campaigns" && flowchartDirty) {
+      setPendingNav({ kind: "tab", tab });
+      return;
+    }
+    router.replace(`/outreach?tab=${tab}`, { scroll: false });
+  };
+
+  const requestCampaignChange = (campaignId: string) => {
+    if (campaignId === selectedCampaign?.id) return;
+    if (flowchartDirty) {
+      setPendingNav({ kind: "campaign", id: campaignId });
+      return;
+    }
+    setSelectedCampaignId(campaignId);
+  };
+
+  const handleSaveAndSwitch = async () => {
+    if (!pendingNav) return;
+    setSavingAndSwitching(true);
+    try {
+      if (flowchartSaveRef.current) {
+        await flowchartSaveRef.current();
+      }
+      applyNav(pendingNav);
+    } finally {
+      setSavingAndSwitching(false);
+    }
+  };
 
   const loadAll = useCallback(async () => {
     try {
@@ -172,6 +278,77 @@ function OutreachHubContent() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Warn browser tab close/refresh when unsaved flowchart changes exist
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (flowchartDirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [flowchartDirty]);
+
+  const filteredContacts = useMemo(() => {
+    const q = contactSearch.trim().toLowerCase();
+    const list = contacts.filter((c) => {
+      if (statusFilter && c.outreach_status !== statusFilter) return false;
+      if (q) {
+        const hay = `${c.full_name} ${c.title || ""} ${c.company_name || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    list.sort((a, b) => {
+      if (sortOrder === "name") return a.full_name.localeCompare(b.full_name);
+      const tA = new Date(a.created_at).getTime();
+      const tB = new Date(b.created_at).getTime();
+      return sortOrder === "newest" ? tB - tA : tA - tB;
+    });
+    return list;
+  }, [contacts, contactSearch, statusFilter, sortOrder]);
+
+  const allFilteredSelected =
+    filteredContacts.length > 0 &&
+    filteredContacts.every((c) => selectedContactIds.includes(c.id));
+
+  const toggleSelectAll = () => {
+    if (allFilteredSelected) {
+      const visibleIds = new Set(filteredContacts.map((c) => c.id));
+      setSelectedContactIds((prev) => prev.filter((id) => !visibleIds.has(id)));
+    } else {
+      const merged = new Set([...selectedContactIds, ...filteredContacts.map((c) => c.id)]);
+      setSelectedContactIds(Array.from(merged));
+    }
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedContactIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleBulkEnroll = async () => {
+    if (selectedContactIds.length === 0) return;
+    setBulkEnrolling(true);
+    try {
+      const total = selectedContactIds.length;
+      const res = await api.enrollContactsInCampaigns(selectedContactIds);
+      const skipped = Math.max(0, total - res.enrolled);
+      toast(`Enrolled ${res.enrolled} contact(s)`, {
+        description:
+          skipped > 0
+            ? `Skipped ${skipped} already enrolled. Each contact routed to its role campaign.`
+            : "Each contact auto-routed to its matching role campaign.",
+      });
+      setSelectedContactIds([]);
+      await loadAll();
+    } finally {
+      setBulkEnrolling(false);
+    }
+  };
 
   const selectedCampaign =
     campaigns.find((c) => c.id === selectedCampaignId) || campaigns[0] || null;
@@ -259,7 +436,7 @@ function OutreachHubContent() {
     e.preventDefault();
     const updated = await api.updateDiscoverySettings(discoverySettings);
     setDiscoverySettings(updated);
-    toast("Discovery limits & OpenBot instructions saved");
+    toast("Discovery limits saved");
   };
 
   const handleTogglePause = async () => {
@@ -425,7 +602,7 @@ function OutreachHubContent() {
         {PAGE_TABS.map((t) => (
           <button
             key={t.key}
-            onClick={() => setActiveTab(t.key)}
+            onClick={() => requestTabChange(t.key)}
             className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors ${
               activeTab === t.key
                 ? "bg-primary text-primary-foreground shadow-sm"
@@ -454,12 +631,12 @@ function OutreachHubContent() {
                 return (
                   <div
                     key={camp.id}
-                    onClick={() => setSelectedCampaignId(camp.id)}
-                    className={`cursor-pointer rounded-xl border bg-card p-4 shadow-sm transition-all ${
+                    onClick={() => requestCampaignChange(camp.id)}
+                    className={`cursor-pointer space-y-3 rounded-xl border bg-card p-4 shadow-sm transition-all ${
                       isSelected
                         ? "border-primary ring-2 ring-primary/20"
                         : "border-border hover:border-primary/40"
-                    } space-y-3`}
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -484,31 +661,21 @@ function OutreachHubContent() {
                     </div>
 
                     <div
-                      className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5"
+                      className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-2.5"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCampaignField(camp, "is_active")}
-                        className={`cursor-pointer rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
-                          camp.is_active
-                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
-                            : "border-border bg-muted text-muted-foreground"
-                        }`}
-                      >
-                        {camp.is_active ? "Campaign ON" : "Campaign OFF"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCampaignField(camp, "auto_enroll")}
-                        className={`cursor-pointer rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
-                          camp.auto_enroll
-                            ? "border-primary/40 bg-primary/10 text-primary"
-                            : "border-border bg-muted text-muted-foreground"
-                        }`}
-                      >
-                        {camp.auto_enroll ? "Auto-Enroll ON" : "Auto-Enroll OFF"}
-                      </button>
+                      <ToggleSwitch
+                        checked={camp.is_active}
+                        onChange={() => handleToggleCampaignField(camp, "is_active")}
+                        label="Campaign"
+                        tone="emerald"
+                      />
+                      <ToggleSwitch
+                        checked={camp.auto_enroll}
+                        onChange={() => handleToggleCampaignField(camp, "auto_enroll")}
+                        label="Auto-Enroll"
+                        tone="primary"
+                      />
                     </div>
                   </div>
                 );
@@ -522,6 +689,8 @@ function OutreachHubContent() {
               stagesAnalytics={selectedCampaignAnalytics?.stages}
               onSave={handleSaveWorkflow}
               onReset={handleResetWorkflow}
+              onDirtyChange={setFlowchartDirty}
+              saveRef={flowchartSaveRef}
             />
           )}
         </div>
@@ -590,22 +759,82 @@ function OutreachHubContent() {
             )}
           </Card>
 
-          {/* Role Category Filter Tabs */}
-          <div className="flex flex-wrap gap-1.5">
-            {ROLE_TABS.map((tab) => (
-              <button
-                key={tab.key || "all"}
-                onClick={() => setRoleFilter(tab.key)}
-                className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                  roleFilter === tab.key
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
+          {/* Role Tabs + Search / Status / Sort Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {ROLE_TABS.map((tab) => (
+                <button
+                  key={tab.key || "all"}
+                  onClick={() => setRoleFilter(tab.key)}
+                  className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                    roleFilter === tab.key
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  value={contactSearch}
+                  onChange={(e) => setContactSearch(e.target.value)}
+                  placeholder="Search contact or company..."
+                  className="w-52 rounded-lg border border-border bg-background py-1.5 pl-8 pr-3 text-xs text-foreground focus:border-primary focus:outline-none"
+                />
+              </div>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="Filter contacts by status"
+                className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
               >
-                {tab.label}
-              </button>
-            ))}
+                {STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value || "all"} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={sortOrder}
+                onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest" | "name")}
+                aria-label="Sort contacts"
+                className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+              >
+                <option value="newest">Sort: Newest first</option>
+                <option value="oldest">Sort: Oldest first</option>
+                <option value="name">Sort: Name A–Z</option>
+              </select>
+            </div>
           </div>
+
+          {/* Bulk Selection Action Bar */}
+          {selectedContactIds.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/40 bg-primary/10 px-4 py-2.5 text-xs">
+              <span className="font-medium text-foreground">
+                {selectedContactIds.length} contact(s) selected
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setSelectedContactIds([])}
+                >
+                  Clear Selection
+                </Button>
+                <Button size="sm" onClick={handleBulkEnroll} disabled={bulkEnrolling}>
+                  <GitBranch className="h-3.5 w-3.5" />
+                  {bulkEnrolling
+                    ? "Enrolling..."
+                    : `Enroll Selected (${selectedContactIds.length})`}
+                </Button>
+              </div>
+            </div>
+          )}
 
           {/* Contacts Table */}
           {loading ? (
@@ -614,17 +843,30 @@ function OutreachHubContent() {
                 <Skeleton key={i} className="h-12 w-full" />
               ))}
             </Card>
-          ) : contacts.length === 0 ? (
+          ) : filteredContacts.length === 0 ? (
             <EmptyState
               icon={<Users className="h-5 w-5" />}
-              title="No contacts discovered yet"
-              description="Queue a company above and let OpenBot discover Hiring Managers, Recruiters/TA, and Employees."
+              title={contacts.length === 0 ? "No contacts discovered yet" : "No matching contacts"}
+              description={
+                contacts.length === 0
+                  ? "Queue a company above and let OpenBot discover Hiring Managers, Recruiters/TA, and Employees."
+                  : "Try clearing the search box or status filter."
+              }
             />
           ) : (
             <Card className="overflow-x-auto p-0">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-border bg-muted/40 text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   <tr>
+                    <th className="w-10 px-4 py-3">
+                      <input
+                        type="checkbox"
+                        checked={allFilteredSelected}
+                        onChange={toggleSelectAll}
+                        aria-label="Select all visible contacts"
+                        className="h-4 w-4 cursor-pointer rounded border-border accent-primary"
+                      />
+                    </th>
                     <th className="px-4 py-3">Contact</th>
                     <th className="px-4 py-3">Tier</th>
                     <th className="px-4 py-3">Sequence Progress</th>
@@ -633,50 +875,64 @@ function OutreachHubContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {contacts.map((c) => (
-                    <tr
-                      key={c.id}
-                      onClick={() => setActiveContact(c)}
-                      className="cursor-pointer transition-colors hover:bg-muted/40"
-                    >
-                      <td className="px-4 py-3">
-                        <div className="font-medium text-foreground">{c.full_name}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {c.title || "—"}
-                          {c.company_name ? ` · ${c.company_name}` : ""}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge>{c.role_category}</Badge>
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs tabular-nums text-muted-foreground">
-                        {c.messages.length} step(s)
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge
-                          variant={
-                            c.outreach_status === "replied"
-                              ? "success"
-                              : c.outreach_status === "discovered"
-                              ? "default"
-                              : "info"
-                          }
-                        >
-                          {c.outreach_status}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => handleEnrollContact(c.id)}
-                        >
-                          <GitBranch className="h-3 w-3" />
-                          Enroll
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
+                  {filteredContacts.map((c) => {
+                    const checked = selectedContactIds.includes(c.id);
+                    return (
+                      <tr
+                        key={c.id}
+                        onClick={() => setActiveContact(c)}
+                        className={`cursor-pointer transition-colors hover:bg-muted/40 ${
+                          checked ? "bg-primary/5" : ""
+                        }`}
+                      >
+                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSelectOne(c.id)}
+                            aria-label={`Select ${c.full_name}`}
+                            className="h-4 w-4 cursor-pointer rounded border-border accent-primary"
+                          />
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-medium text-foreground">{c.full_name}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {c.title || "—"}
+                            {c.company_name ? ` · ${c.company_name}` : ""}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <Badge>{c.role_category}</Badge>
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs tabular-nums text-muted-foreground">
+                          {c.messages.length} step(s)
+                        </td>
+                        <td className="px-4 py-3">
+                          <Badge
+                            variant={
+                              c.outreach_status === "replied"
+                                ? "success"
+                                : c.outreach_status === "discovered"
+                                ? "default"
+                                : "info"
+                            }
+                          >
+                            {c.outreach_status}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => handleEnrollContact(c.id)}
+                          >
+                            <GitBranch className="h-3 w-3" />
+                            Enroll
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </Card>
@@ -825,10 +1081,10 @@ function OutreachHubContent() {
               <form onSubmit={handleSaveDiscoverySettings} className="space-y-4">
                 <div>
                   <h3 className="text-sm font-semibold text-foreground">
-                    Contact Discovery Limits &amp; Agent Instructions
+                    Contact Discovery Limits
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Passed directly into every OpenBot contact discovery task.
+                    Per-company targets passed into every OpenBot contact discovery task.
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -897,25 +1153,99 @@ function OutreachHubContent() {
                     />
                   </label>
                 </div>
-                <label className="block space-y-1 text-xs text-muted-foreground">
-                  <span>Custom Instructions for OpenBot</span>
-                  <textarea
-                    rows={4}
-                    value={discoverySettings.discovery_instructions}
-                    onChange={(e) =>
-                      setDiscoverySettings({
-                        ...discoverySettings,
-                        discovery_instructions: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-lg border border-border bg-background p-2.5 text-xs leading-relaxed text-foreground"
-                  />
-                </label>
+
+                {/* Collapsible optional OpenBot custom instructions */}
+                <div className="rounded-lg border border-border bg-muted/20">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedInstructions((v) => !v)}
+                    className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    <span>Advanced: Custom OpenBot Instructions (Optional)</span>
+                    {showAdvancedInstructions ? (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  {showAdvancedInstructions && (
+                    <div className="border-t border-border p-3">
+                      <textarea
+                        rows={4}
+                        value={discoverySettings.discovery_instructions}
+                        onChange={(e) =>
+                          setDiscoverySettings({
+                            ...discoverySettings,
+                            discovery_instructions: e.target.value,
+                          })
+                        }
+                        placeholder="Optional extra guidance sent to OpenBot alongside the numbers above..."
+                        className="w-full rounded-lg border border-border bg-background p-2.5 text-xs leading-relaxed text-foreground"
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <Button type="submit" variant="secondary" className="w-full">
-                  Save Discovery Rules
+                  Save Discovery Limits
                 </Button>
               </form>
             </Card>
+          </div>
+        </div>
+      )}
+
+      {/* Unsaved Changes Confirmation Modal */}
+      {pendingNav && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="unsaved-modal-title"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-6 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-500">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3
+                  id="unsaved-modal-title"
+                  className="text-base font-semibold text-foreground"
+                >
+                  Unsaved Flowchart Changes
+                </h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  You made changes to <strong className="text-foreground">{selectedCampaign?.name}</strong>{" "}
+                  that haven&apos;t been saved yet. What would you like to do before switching?
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setPendingNav(null)}
+                disabled={savingAndSwitching}
+              >
+                Stay Here
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => applyNav(pendingNav)}
+                disabled={savingAndSwitching}
+              >
+                Discard Changes
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleSaveAndSwitch}
+                disabled={savingAndSwitching}
+              >
+                {savingAndSwitching ? "Saving..." : "Save & Switch"}
+              </Button>
+            </div>
           </div>
         </div>
       )}
