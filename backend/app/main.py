@@ -18,19 +18,21 @@ from app.api import (
     tasks,
 )
 from app.core.config import settings
-from app.core.database import AsyncSessionLocal
+from app.core.database import ProdSessionLocal, TestSessionLocal
 from app.services.seed_loader import seed_initial_data
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    settings.storage_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        async with AsyncSessionLocal() as session:
-            await seed_initial_data(session)
-    except Exception:
-        # Tables may not yet be migrated on initial container boot; CLI runs alembic upgrade head
-        pass
+    (settings.storage_dir / "prod").mkdir(parents=True, exist_ok=True)
+    (settings.storage_dir / "test").mkdir(parents=True, exist_ok=True)
+    for session_factory in (ProdSessionLocal, TestSessionLocal):
+        try:
+            async with session_factory() as session:
+                await seed_initial_data(session)
+        except Exception:
+            # Tables may not yet be migrated on initial container boot; CLI runs alembic upgrade head
+            pass
     yield
 
 

@@ -9,9 +9,15 @@ from typing import Any
 
 
 class JobSearchAPIClient:
-    def __init__(self, base_url: str = "http://127.0.0.1:8000", timeout: int = 15) -> None:
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8000",
+        timeout: int = 15,
+        env: str = "prod",
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.env = "test" if env.strip().lower() == "test" else "prod"
 
     def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
         url = f"{self.base_url}{path}"
@@ -20,7 +26,11 @@ class JobSearchAPIClient:
             url,
             data=data,
             method=method,
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "X-JobSearch-Env": self.env,
+            },
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:

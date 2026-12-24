@@ -18,6 +18,7 @@ ENV_FILE = ROOT_DIR / ".env"
 ENV_EXAMPLE = ROOT_DIR / ".env.example"
 
 BACKEND_HEALTH_URL = "http://127.0.0.1:8000/health"
+BACKEND_RESET_TEST_URL = "http://127.0.0.1:8000/api/dev/reset-test-db"
 FRONTEND_URL = "http://127.0.0.1:3000"
 
 
@@ -63,11 +64,69 @@ def compose_cmd(*args: str) -> list[str]:
     return ["docker", "compose", "-f", str(COMPOSE_FILE), *args]
 
 
+def ensure_test_database() -> None:
+    """Ensure the isolated jobsearch_os_test database exists inside jobsearch-postgres."""
+    check = subprocess.run(
+        compose_cmd(
+            "exec",
+            "-T",
+            "jobsearch-postgres",
+            "psql",
+            "-U",
+            "jobsearch",
+            "-d",
+            "jobsearch_os",
+            "-tAc",
+            "SELECT 1 FROM pg_database WHERE datname='jobsearch_os_test'",
+        ),
+        cwd=ROOT_DIR,
+        capture_output=True,
+        text=True,
+    )
+    if check.stdout.strip() != "1":
+        print("[jobsearch] Creating isolated database 'jobsearch_os_test'...")
+        run(
+            compose_cmd(
+                "exec",
+                "-T",
+                "jobsearch-postgres",
+                "psql",
+                "-U",
+                "jobsearch",
+                "-d",
+                "jobsearch_os",
+                "-c",
+                "CREATE DATABASE jobsearch_os_test",
+            )
+        )
+    else:
+        print("[jobsearch] Isolated database 'jobsearch_os_test' already exists.")
+
+
+def migrate_all_databases() -> None:
+    ensure_test_database()
+    print("[jobsearch] Running Alembic migrations on Production DB (jobsearch_os)...")
+    run(compose_cmd("exec", "-T", "jobsearch-backend", "alembic", "upgrade", "head"))
+    print("[jobsearch] Running Alembic migrations on Test DB (jobsearch_os_test)...")
+    run(
+        compose_cmd(
+            "exec",
+            "-T",
+            "-e",
+            "ALEMBIC_TARGET_ENV=test",
+            "jobsearch-backend",
+            "alembic",
+            "upgrade",
+            "head",
+        )
+    )
+
+
 def cmd_install(_: argparse.Namespace) -> None:
     ensure_docker()
     ensure_env()
     run(compose_cmd("up", "-d", "--build"))
-    run(compose_cmd("exec", "-T", "jobsearch-backend", "alembic", "upgrade", "head"))
+    migrate_all_databases()
     wait_for_url(BACKEND_HEALTH_URL, "FastAPI Backend")
     wait_for_url(FRONTEND_URL, "Next.js Portal")
     print("\nJob Search OS is installed and running:")
@@ -80,7 +139,7 @@ def cmd_start(_: argparse.Namespace) -> None:
     ensure_docker()
     ensure_env()
     run(compose_cmd("up", "-d"))
-    run(compose_cmd("exec", "-T", "jobsearch-backend", "alembic", "upgrade", "head"))
+    migrate_all_databases()
     wait_for_url(BACKEND_HEALTH_URL, "FastAPI Backend")
     wait_for_url(FRONTEND_URL, "Next.js Portal")
 
@@ -107,7 +166,33 @@ def cmd_logs(args: argparse.Namespace) -> None:
 
 def cmd_migrate(_: argparse.Namespace) -> None:
     ensure_docker()
-    run(compose_cmd("exec", "-T", "jobsearch-backend", "alembic", "upgrade", "head"))
+    migrate_all_databases()
+
+
+def cmd_reset_test(_: argparse.Namespace) -> None:
+    ensure_docker()
+    migrate_all_databases()
+    req = urllib.request.Request(
+        BACKEND_RESET_TEST_URL,
+        method="POST",
+        headers={"X-JobSearch-Env": "test", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        print(f"[jobsearch] Test DB reset & re-seeded: {resp.read().decode('utf-8')}")
+
+
+def cmd_clean_prod_samples(_: argparse.Namespace) -> None:
+    ensure_docker()
+    run(
+        compose_cmd(
+            "exec",
+            "-T",
+            "jobsearch-backend",
+            "python",
+            "-m",
+            "scripts.cleanup_prod_sample_data",
+        )
+    )
 
 
 def main() -> None:
@@ -118,7 +203,9 @@ def main() -> None:
     sub.add_parser("start", help="Start containers and verify health")
     sub.add_parser("stop", help="Stop containers (preserves volumes)")
     sub.add_parser("status", help="Show container status")
-    sub.add_parser("migrate", help="Run Alembic DB migrations")
+    sub.add_parser("migrate", help="Ensure test DB exists and run Alembic migrations on Prod + Test")
+    sub.add_parser("reset-test", help="Wipe and re-seed isolated Test DB with sample data")
+    sub.add_parser("clean-prod-samples", help="Surgically remove seeded demo records from Prod DB")
 
     logs_p = sub.add_parser("logs", help="View container logs")
     logs_p.add_argument("service", nargs="?", default=None)
@@ -133,6 +220,8 @@ def main() -> None:
         "status": cmd_status,
         "logs": cmd_logs,
         "migrate": cmd_migrate,
+        "reset-test": cmd_reset_test,
+        "clean-prod-samples": cmd_clean_prod_samples,
     }
     handlers[args.command](args)
 

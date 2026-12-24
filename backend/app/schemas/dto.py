@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class HealthResponse(BaseModel):
     status: str
+    env: str = "prod"
     database: str
     storage_writable: bool
     version: str

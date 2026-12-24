@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import shutil
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
-from app.core.database import get_db
+from app.core.database import EnvName, get_db, get_env, get_storage_dir
 from app.models.entities import (
     AgentTask,
     Application,
@@ -17,21 +18,85 @@ from app.models.entities import (
     Document,
     Job,
     OutreachMessage,
+    ProfileEntry,
     QAEntry,
+    SystemSetting,
 )
 from app.services.document_renderer import (
     build_storage_paths,
     render_resume_docx,
     render_resume_pdf,
 )
+from app.services.seed_loader import seed_initial_data
 from app.services.url_dedup import normalize_question
 
 router = APIRouter(prefix="/api/dev", tags=["dev"])
 
 
+def _require_test_env(active_env: EnvName) -> None:
+    if active_env != "test":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Test seed/reset endpoints are strictly disabled in Production.",
+        )
+
+
+@router.post("/reset-test-db")
+async def reset_test_db(
+    active_env: EnvName = Depends(get_env),
+    storage_dir: Path = Depends(get_storage_dir),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, int]:
+    """Truncate the isolated Test DB, wipe /app/storage/test, re-seed base settings + sample data."""
+    _require_test_env(active_env)
+
+    # Clear test storage subdirectory safely
+    if storage_dir.exists() and storage_dir.name == "test":
+        for child in storage_dir.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.unlink(missing_ok=True)
+    storage_dir.mkdir(parents=True, exist_ok=True)
+
+    dialect_name = db.bind.dialect.name if db.bind is not None else ""
+    if dialect_name == "postgresql":
+        await db.execute(
+            text(
+                "TRUNCATE TABLE application_events, outreach_messages, documents, "
+                "qa_entries, contacts, applications, jobs, companies, "
+                "agent_tasks, profile_entries, system_settings CASCADE"
+            )
+        )
+    else:
+        for model in (
+            ApplicationEvent,
+            OutreachMessage,
+            Document,
+            QAEntry,
+            Contact,
+            Application,
+            Job,
+            Company,
+            AgentTask,
+            ProfileEntry,
+            SystemSetting,
+        ):
+            await db.execute(delete(model))
+    await db.commit()
+
+    await seed_initial_data(db)
+    return await seed_sample_data(active_env=active_env, storage_dir=storage_dir, db=db)
+
+
 @router.post("/seed-sample-data")
-async def seed_sample_data(db: AsyncSession = Depends(get_db)) -> dict[str, int]:
-    """Idempotently seed rich realistic sample data across Jobs, Applications, Outreach, KB, and Inbox Signals."""
+async def seed_sample_data(
+    active_env: EnvName = Depends(get_env),
+    storage_dir: Path = Depends(get_storage_dir),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, int]:
+    """Idempotently seed rich realistic sample data into the isolated Test DB ONLY."""
+    _require_test_env(active_env)
     now = datetime.now(timezone.utc)
     created = {"jobs": 0, "applications": 0, "contacts": 0, "events": 0}
 
@@ -191,7 +256,7 @@ async def seed_sample_data(db: AsyncSession = Depends(get_db)) -> dict[str, int]
 
             # Render real PDF + DOCX resume for Anthropic so user can preview it in the Drawer!
             if comp_name in ("Anthropic", "Stripe"):
-                pdf_path, docx_path = build_storage_paths(settings.storage_dir, app_row.id, "resume")
+                pdf_path, docx_path = build_storage_paths(storage_dir, app_row.id, "resume")
                 resume_payload = {
                     "full_name": "Your Name",
                     "email": "you@example.com",

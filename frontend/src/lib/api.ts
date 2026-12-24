@@ -198,11 +198,30 @@ export interface AgentTask {
   updated_at: string;
 }
 
+export type JobSearchEnv = "prod" | "test";
+
+let currentEnv: JobSearchEnv = "prod";
+
+export function setActiveEnv(env: JobSearchEnv) {
+  currentEnv = env === "test" ? "test" : "prod";
+}
+
+export function getActiveEnv(): JobSearchEnv {
+  if (typeof window !== "undefined") {
+    const saved = window.localStorage.getItem("jobsearch-env");
+    if (saved === "test" || saved === "prod") {
+      currentEnv = saved;
+    }
+  }
+  return currentEnv;
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      "X-JobSearch-Env": getActiveEnv(),
       ...(init?.headers || {}),
     },
     cache: "no-store",
@@ -215,7 +234,13 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => apiFetch<{ status: string; database: string; version: string }>("/health"),
+  health: () =>
+    apiFetch<{ status: string; env?: string; database: string; version: string }>("/health"),
+  resetTestDb: () =>
+    apiFetch<{ jobs: number; applications: number; contacts: number; events: number }>(
+      "/api/dev/reset-test-db",
+      { method: "POST" }
+    ),
   overview: () => apiFetch<DashboardOverview>("/api/dashboard/overview"),
   listJobs: (params?: JobListParams) => {
     const query = new URLSearchParams();
@@ -260,8 +285,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ reason }),
     }),
-  documentDownloadUrl: (docId: string) => `${API_BASE_URL}/api/documents/${docId}/download`,
-  documentPreviewUrl: (docId: string) => `${API_BASE_URL}/api/documents/${docId}/preview`,
+  documentDownloadUrl: (docId: string) =>
+    `${API_BASE_URL}/api/documents/${docId}/download?env=${getActiveEnv()}`,
+  documentPreviewUrl: (docId: string) =>
+    `${API_BASE_URL}/api/documents/${docId}/preview?env=${getActiveEnv()}`,
   listContacts: (role_category?: string) =>
     apiFetch<ContactItem[]>(
       `/api/outreach/contacts${role_category ? `?role_category=${encodeURIComponent(role_category)}` : ""}`
@@ -307,6 +334,9 @@ export const api = {
     form.append("replace_existing", String(replaceExisting));
     const res = await fetch(`${API_BASE_URL}/api/knowledge-base/profile/import-resume`, {
       method: "POST",
+      headers: {
+        "X-JobSearch-Env": getActiveEnv(),
+      },
       body: form,
     });
     if (!res.ok) {
