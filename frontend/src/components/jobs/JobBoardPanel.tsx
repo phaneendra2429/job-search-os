@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Archive,
   ArrowUpDown,
   Briefcase,
   Check,
@@ -131,6 +132,7 @@ export function JobBoardPanel({
   // Selection & Detail Drawer
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeJob, setActiveJob] = useState<JobItem | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   // Filters & Sort
   const [statusFilter, setStatusFilter] = useState("");
@@ -230,11 +232,20 @@ export function JobBoardPanel({
     });
   };
 
+  const archivedJobs = jobs.filter((j) => (j.effective_status || j.status) === "filtered_out");
+  const activeJobs = jobs.filter((j) => (j.effective_status || j.status) !== "filtered_out");
+  const displayedJobs =
+    statusFilter === "filtered_out"
+      ? jobs
+      : showArchived
+      ? archivedJobs
+      : activeJobs;
+
   const toggleSelectAll = () => {
-    if (selectedIds.size === jobs.length && jobs.length > 0) {
+    if (selectedIds.size === displayedJobs.length && displayedJobs.length > 0) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(jobs.map((j) => j.id)));
+      setSelectedIds(new Set(displayedJobs.map((j) => j.id)));
     }
   };
 
@@ -574,20 +585,30 @@ export function JobBoardPanel({
             <Skeleton key={i} className="h-48 w-full rounded-xl" />
           ))}
         </div>
-      ) : jobs.length === 0 ? (
+      ) : displayedJobs.length === 0 ? (
         <EmptyState
-          icon={<Briefcase className="h-5 w-5" />}
-          title="No jobs found"
-          description="Import batch URLs or adjust your filters to see matching opportunities."
+          icon={showArchived ? <Archive className="h-5 w-5" /> : <Briefcase className="h-5 w-5" />}
+          title={showArchived ? "No archived jobs" : "No jobs found"}
+          description={
+            showArchived
+              ? "Jobs below your Min Qualified % threshold archived by Apply Qualified will appear here."
+              : "Import batch URLs or adjust your filters to see matching opportunities."
+          }
           action={
-            <Button size="sm" onClick={() => setImportOpen(true)}>
-              <Plus className="h-3.5 w-3.5" /> Import Job URLs
-            </Button>
+            showArchived ? (
+              <Button size="sm" variant="secondary" onClick={() => setShowArchived(false)}>
+                Back to Job Board
+              </Button>
+            ) : (
+              <Button size="sm" onClick={() => setImportOpen(true)}>
+                <Plus className="h-3.5 w-3.5" /> Import Job URLs
+              </Button>
+            )
           }
         />
       ) : viewMode === "cards" ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {jobs.map((job) => {
+          {displayedJobs.map((job) => {
             const checked = selectedIds.has(job.id);
             const effStatus = job.effective_status || job.status;
             const badge = getStatusBadge(effStatus);
@@ -656,7 +677,7 @@ export function JobBoardPanel({
                 <th className="w-10 px-4 py-3">
                   <input
                     type="checkbox"
-                    checked={jobs.length > 0 && selectedIds.size === jobs.length}
+                    checked={displayedJobs.length > 0 && selectedIds.size === displayedJobs.length}
                     onChange={toggleSelectAll}
                     aria-label="Select all jobs"
                     className="h-4 w-4 cursor-pointer rounded border-border accent-primary"
@@ -670,7 +691,7 @@ export function JobBoardPanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {jobs.map((job) => {
+              {displayedJobs.map((job) => {
                 const checked = selectedIds.has(job.id);
                 const effStatus = job.effective_status || job.status;
                 const badge = getStatusBadge(effStatus);
@@ -720,19 +741,41 @@ export function JobBoardPanel({
         </Card>
       )}
 
-      {/* Subtle footer count */}
-      {!loading && jobs.length > 0 && (
-        <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
-          <span>
-            Showing <span className="font-mono font-medium text-foreground">{jobs.length}</span>{" "}
-            job(s)
-          </span>
-          <span>
-            Min qualified threshold:{" "}
-            <span className="font-mono font-medium text-foreground">
-              {pipelineSettings.min_qualified_percent}%
+      {/* Bottom footer bar with count, threshold, and Archive toggle */}
+      {!loading && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>
+              Showing{" "}
+              <span className="font-mono font-medium text-foreground">
+                {displayedJobs.length}
+              </span>{" "}
+              {showArchived ? "archived" : "active"} job(s)
             </span>
-          </span>
+            <span>·</span>
+            <span>
+              Min qualified threshold:{" "}
+              <span className="font-mono font-medium text-foreground">
+                {pipelineSettings.min_qualified_percent}%
+              </span>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedIds(new Set());
+              setShowArchived((v) => !v);
+            }}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              showArchived
+                ? "border-primary/40 bg-primary/10 text-primary"
+                : "border-border bg-muted/50 text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Archive className="h-3.5 w-3.5" />
+            {showArchived ? "Back to Job Board" : `Archived (${archivedJobs.length})`}
+          </button>
         </div>
       )}
 
