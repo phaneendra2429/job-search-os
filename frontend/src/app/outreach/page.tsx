@@ -1376,6 +1376,9 @@ function OutreachHubContent() {
               <Badge variant={activeContact.outreach_status === "replied" ? "success" : "info"}>
                 {activeContact.outreach_status}
               </Badge>
+              <Badge variant={activeContact.twenty_crm_id ? "success" : "default"}>
+                {activeContact.twenty_crm_id ? "CRM ✓" : "CRM Pending"}
+              </Badge>
               {activeContact.email && <Badge>{activeContact.email}</Badge>}
               {!activeContact.active_enrollment && (
                 <Button

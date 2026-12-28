@@ -21,6 +21,12 @@ from app.schemas.dto import (
     JobRead,
     JobStatusUpdate,
 )
+from app.services.crm_outbox import (
+    queue_company_upsert,
+    queue_job_archive,
+    queue_job_upsert,
+    queue_milestone_note,
+)
 from app.services.status_sync import derive_effective_job_status, get_pipeline_settings
 from app.services.task_queue import complete_task, enqueue_task
 from app.services.url_dedup import canonicalize_url, detect_portal
@@ -147,6 +153,7 @@ async def import_job_urls(
             },
             priority=30,
         )
+        await queue_job_upsert(db, job)
         imported_jobs.append(job)
 
     await db.commit()
@@ -193,6 +200,8 @@ async def submit_job_extraction(
     job.salary_range = payload.salary_range.strip() if payload.salary_range else None
     job.jd_text = payload.jd_text.strip()
     job.status = "processing"
+    await queue_company_upsert(db, company)
+    await queue_job_upsert(db, job, company_crm_id=company.twenty_crm_id)
 
     await enqueue_task(
         db,
@@ -249,6 +258,15 @@ async def submit_job_evaluation(
         "keywords_matched": payload.keywords_matched,
         "provider_model": payload.provider_model,
     }
+    await queue_job_upsert(db, job)
+    await queue_milestone_note(
+        db,
+        title=f"Job Evaluated ({job.match_score}% · {job.status})",
+        body=payload.summary or f"Match score: {job.match_score}% — Decision: {job.status}",
+        target_entity_type="job",
+        target_entity_id=job.id,
+        target_crm_id=job.twenty_crm_id,
+    )
 
     if payload.task_id:
         await complete_task(
@@ -307,6 +325,7 @@ async def select_jobs_for_application(
                 payload={"job_id": str(job.id), "application_id": str(app_row.id)},
                 priority=40,
             )
+            await queue_job_upsert(db, job, app_status=app_row.status)
             queued += 1
 
     await db.commit()
@@ -343,9 +362,11 @@ async def apply_qualified_jobs(db: AsyncSession = Depends(get_db)) -> dict[str, 
                 payload={"job_id": str(job.id), "application_id": str(app_row.id)},
                 priority=40,
             )
+            await queue_job_upsert(db, job, app_status=app_row.status)
             queued += 1
         elif job.status not in {"filtered_out", "rejected"}:
             job.status = "filtered_out"
+            await queue_job_archive(db, job, reason=f"Below Min Qualified % threshold ({threshold}%)")
             archived += 1
 
     await db.commit()
@@ -383,6 +404,9 @@ async def delete_jobs_batch(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, int]:
     """Hard-delete multiple jobs (and their cascaded applications/documents) in one request."""
+    to_delete = (await db.execute(select(Job).where(Job.id.in_(payload.job_ids)))).scalars().all()
+    for job in to_delete:
+        await queue_job_archive(db, job, reason="Deleted in batch from Portal")
     res = await db.execute(delete(Job).where(Job.id.in_(payload.job_ids)))
     await db.commit()
     return {"deleted_count": res.rowcount or 0}
@@ -400,6 +424,7 @@ async def mark_job_not_found(
         raise HTTPException(status_code=404, detail="Job not found")
 
     canonical_url = job.canonical_url
+    await queue_job_archive(db, job, reason=f"Not Found / Closed: {payload.reason}")
     await db.execute(delete(Job).where(Job.id == job_id))
 
     if payload.task_id:
@@ -427,6 +452,7 @@ async def delete_job(
     job = await db.get(Job, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
+    await queue_job_archive(db, job, reason="Deleted in Portal")
     await db.execute(delete(Job).where(Job.id == job_id))
     await db.commit()
     return {"deleted": True}

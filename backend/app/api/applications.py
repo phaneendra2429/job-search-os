@@ -27,6 +27,7 @@ from app.schemas.dto import (
     DocumentRead,
     PipelineSettingsUpdate,
 )
+from app.services.crm_outbox import queue_application_upsert, queue_milestone_note
 from app.services.status_sync import (
     get_pipeline_settings,
     save_pipeline_settings,
@@ -144,6 +145,16 @@ async def report_unknown_questions(
 
     app_row.status = "needs_answers"
     await sync_job_status_from_application(db, app_row)
+    await queue_application_upsert(db, app_row)
+    if payload.questions:
+        await queue_milestone_note(
+            db,
+            title="Paused: Needs Answers",
+            body="Unknown questions: " + " | ".join(payload.questions[:5]),
+            target_entity_type="application",
+            target_entity_id=app_row.id,
+            target_crm_id=app_row.twenty_crm_id,
+        )
     if payload.form_snapshot:
         app_row.form_snapshot = payload.form_snapshot
 
@@ -241,6 +252,7 @@ async def approve_application(
     app_row.approval_granted = True
     app_row.status = "submitting"
     await sync_job_status_from_application(db, app_row)
+    await queue_application_upsert(db, app_row)
     await enqueue_task(
         db,
         skill_name="application",
@@ -302,6 +314,7 @@ async def update_application_stage(
         app_row.notes = payload.notes
 
     await sync_job_status_from_application(db, app_row)
+    await queue_application_upsert(db, app_row)
     db.add(
         ApplicationEvent(
             application_id=app_row.id,
@@ -318,6 +331,14 @@ async def update_application_stage(
             + (f" ({payload.notes})" if payload.notes else ""),
             occurred_at=datetime.now(timezone.utc),
         )
+    )
+    await queue_milestone_note(
+        db,
+        title=f"Stage: {prev_status} → {payload.status}",
+        body=payload.notes or f"Application moved from {prev_status} to {payload.status}.",
+        target_entity_type="application",
+        target_entity_id=app_row.id,
+        target_crm_id=app_row.twenty_crm_id,
     )
     await db.commit()
     await db.refresh(app_row)
@@ -355,6 +376,15 @@ async def mark_application_submitted(
             summary=summary,
             occurred_at=now,
         )
+    )
+    await queue_application_upsert(db, app_row, job=job)
+    await queue_milestone_note(
+        db,
+        title="Application Submitted",
+        body=summary,
+        target_entity_type="application",
+        target_entity_id=app_row.id,
+        target_crm_id=app_row.twenty_crm_id,
     )
 
     # Auto-queue Contact Discovery right after submission (prioritizing LinkedIn "Meet the hiring team" for LinkedIn jobs)

@@ -36,6 +36,8 @@ class Company(Base):
     domain: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
     is_target_company: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    twenty_crm_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    crm_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
@@ -63,6 +65,8 @@ class Job(Base):
     status: Mapped[str] = mapped_column(String(40), default="imported", nullable=False, index=True)
     match_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     evaluation_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    twenty_crm_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    crm_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
@@ -91,6 +95,8 @@ class Application(Base):
     approval_granted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    twenty_crm_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    crm_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
@@ -176,6 +182,8 @@ class Contact(Base):
     linkedin_url: Mapped[str | None] = mapped_column(String(512), unique=True, nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     outreach_status: Mapped[str] = mapped_column(String(40), default="discovered", nullable=False, index=True)
+    twenty_crm_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    crm_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False

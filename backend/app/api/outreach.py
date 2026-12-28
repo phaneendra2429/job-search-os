@@ -39,6 +39,11 @@ from app.services.campaign_engine import (
     pause_contact_campaigns_on_reply,
     seed_default_campaigns,
 )
+from app.services.crm_outbox import (
+    queue_contact_archive,
+    queue_contact_upsert,
+    queue_milestone_note,
+)
 from app.services.task_queue import complete_task, enqueue_task
 
 router = APIRouter(prefix="/api/outreach", tags=["outreach"])
@@ -267,6 +272,7 @@ async def delete_contact(
     if contact is None:
         raise HTTPException(status_code=404, detail="Contact not found")
 
+    await queue_contact_archive(db, contact, reason="Deleted in Portal")
     await db.execute(delete(CampaignStepEvent).where(CampaignStepEvent.contact_id == contact_id))
     await db.execute(delete(CampaignEnrollment).where(CampaignEnrollment.contact_id == contact_id))
     await db.execute(delete(LinkedInActionLog).where(LinkedInActionLog.contact_id == contact_id))
@@ -421,6 +427,7 @@ async def save_discovered_contacts(
             db.add(contact)
             await db.flush()
             await enroll_contact_in_role_campaign(db, contact)
+            await queue_contact_upsert(db, contact)
             saved.append(contact)
         else:
             if item.email and not existing.email:
@@ -563,6 +570,14 @@ async def mark_message_sent(
             if msg.channel == "linkedin" and msg.sequence_step == 1
             else "messaged"
         )
+        await queue_milestone_note(
+            db,
+            title=f"Outreach Sent ({msg.channel} Step {msg.sequence_step})",
+            body=(msg.body or "")[:500],
+            target_entity_type="contact",
+            target_entity_id=contact.id,
+            target_crm_id=contact.twenty_crm_id,
+        )
 
     if payload.task_id:
         await complete_task(
@@ -603,6 +618,15 @@ async def log_contact_reply(
     contact.outreach_status = "replied"
     await pause_contact_campaigns_on_reply(
         db, contact.id, reason=f"Inbound {payload.channel} reply"
+    )
+    await queue_contact_upsert(db, contact)
+    await queue_milestone_note(
+        db,
+        title=f"Reply Received ({payload.channel})",
+        body=payload.body.strip()[:500],
+        target_entity_type="contact",
+        target_entity_id=contact.id,
+        target_crm_id=contact.twenty_crm_id,
     )
     await db.commit()
     await db.refresh(inbound)

@@ -45,10 +45,13 @@ async def test_batch_job_import_deduplicates_and_queues_tasks(client: AsyncClien
     assert res2.json()["imported_count"] == 0
     assert res2.json()["duplicate_count"] == 2
 
-    # Verify 3 pending extract_jd tasks were created
+    # Verify 3 pending extract_jd tasks were created (alongside 3 crm_sync outbox tasks)
     tasks_res = await client.get("/api/tasks?status=pending")
     assert tasks_res.status_code == 200
-    assert len(tasks_res.json()) == 3
+    extract_tasks = [t for t in tasks_res.json() if t["task_type"] == "extract_jd"]
+    crm_tasks = [t for t in tasks_res.json() if t["task_type"] == "crm_sync"]
+    assert len(extract_tasks) == 3
+    assert len(crm_tasks) == 3
 
 
 @pytest.mark.asyncio
@@ -87,7 +90,11 @@ async def test_openbot_task_claim_heartbeat_pause_complete_and_lease_reclaim(
     assert hb_res.json()["status"] == "running"
 
     # 3. Simulate lease expiry and reclaim
-    row = (await db_session.execute(select(AgentTask))).scalar_one()
+    row = (
+        await db_session.execute(
+            select(AgentTask).where(AgentTask.task_type == "extract_jd")
+        )
+    ).scalar_one()
     row.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=10)
     await db_session.commit()
 

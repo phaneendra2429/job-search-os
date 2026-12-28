@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api import (
     applications,
     campaigns,
+    crm,
     dashboard,
     dev_seed,
     documents,
@@ -63,4 +64,5 @@ app.include_router(outreach.router)
 app.include_router(campaigns.router)
 app.include_router(inbox.router)
 app.include_router(tasks.router)
+app.include_router(crm.router)
 app.include_router(dev_seed.router)

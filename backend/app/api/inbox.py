@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.models.entities import Application, ApplicationEvent, Contact, Job, OutreachMessage
 from app.schemas.dto import ApplicationEventRead, InboxSyncSubmit
 from app.services.campaign_engine import pause_contact_campaigns_on_reply
+from app.services.crm_outbox import queue_application_upsert, queue_milestone_note
 from app.services.status_sync import sync_job_status_from_application
 from app.services.task_queue import complete_task, enqueue_task
 
@@ -128,6 +129,15 @@ async def ingest_inbox_events(
             if app_row:
                 app_row.status = EVENT_TO_APP_STATUS[item.event_type]
                 await sync_job_status_from_application(db, app_row)
+                await queue_application_upsert(db, app_row)
+                await queue_milestone_note(
+                    db,
+                    title=f"Inbox Signal: {item.event_type}",
+                    body=item.summary.strip()[:500],
+                    target_entity_type="application",
+                    target_entity_id=app_row.id,
+                    target_crm_id=app_row.twenty_crm_id,
+                )
 
         # If sender matches a known Contact, log inbound reply and halt automated follow-ups
         if item.sender_email:

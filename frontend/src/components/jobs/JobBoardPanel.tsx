@@ -878,6 +878,9 @@ export function JobBoardPanel({
             <div className="space-y-5 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant={badge.variant}>{badge.label}</Badge>
+                <Badge variant={activeJob.twenty_crm_id ? "success" : "default"}>
+                  {activeJob.twenty_crm_id ? "CRM ✓" : "CRM Pending"}
+                </Badge>
                 {activeJob.source_portal && <Badge>{activeJob.source_portal}</Badge>}
                 <div className="flex items-center gap-1.5">
                   <span className="text-muted-foreground">Qualified %:</span>

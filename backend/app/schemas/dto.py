@@ -39,6 +39,8 @@ class JobRead(BaseModel):
     effective_status: str | None = None
     match_score: int | None = None
     evaluation_json: dict[str, Any] = Field(default_factory=dict)
+    twenty_crm_id: str | None = None
+    crm_synced_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -290,6 +292,8 @@ class ApplicationDetailRead(BaseModel):
     documents: list[DocumentRead] = Field(default_factory=list)
     pending_questions_count: int = 0
     submitted_at: datetime | None = None
+    twenty_crm_id: str | None = None
+    crm_synced_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -360,6 +364,8 @@ class ContactRead(BaseModel):
     linkedin_url: str | None = None
     email: str | None = None
     outreach_status: str
+    twenty_crm_id: str | None = None
+    crm_synced_at: datetime | None = None
     created_at: datetime
 
 
@@ -508,3 +514,10 @@ class DashboardOverviewResponse(BaseModel):
     pending_tasks: int
     running_tasks: int
     failed_tasks: int
+
+
+class CRMSyncCompleteRequest(BaseModel):
+    entity_type: str = Field(..., pattern="^(company|job|application|contact|note)$")
+    entity_id: uuid.UUID | None = None
+    twenty_crm_id: str | None = None
+    task_id: uuid.UUID | None = None

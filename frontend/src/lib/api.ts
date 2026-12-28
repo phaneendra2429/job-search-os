@@ -54,6 +54,8 @@ export interface JobItem {
   effective_status?: string | null;
   match_score: number | null;
   evaluation_json: JobEvaluation;
+  twenty_crm_id?: string | null;
+  crm_synced_at?: string | null;
   created_at: string;
 }
 
@@ -106,6 +108,8 @@ export interface ApplicationItem {
   documents: DocumentItem[];
   pending_questions_count: number;
   submitted_at: string | null;
+  twenty_crm_id?: string | null;
+  crm_synced_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -135,6 +139,8 @@ export interface ContactItem {
   linkedin_url: string | null;
   email: string | null;
   outreach_status: string;
+  twenty_crm_id?: string | null;
+  crm_synced_at?: string | null;
   messages: OutreachMessageItem[];
   active_enrollment?: {
     enrollment_id: string;
@@ -583,4 +589,21 @@ export const api = {
     apiFetch<{ task_id: string; status: string }>("/api/campaigns/sync-connections/trigger", {
       method: "POST",
     }),
+  getCRMStatus: () =>
+    apiFetch<{
+      companies: { total: number; synced: number; unsynced: number };
+      jobs: { total: number; synced: number; unsynced: number };
+      applications: { total: number; synced: number; unsynced: number };
+      contacts: { total: number; synced: number; unsynced: number };
+      pending_tasks: number;
+      failed_tasks: number;
+    }>("/api/crm/status"),
+  syncAllToCRM: () =>
+    apiFetch<{
+      queued: number;
+      companies: number;
+      jobs: number;
+      applications: number;
+      contacts: number;
+    }>("/api/crm/sync-all", { method: "POST" }),
 };

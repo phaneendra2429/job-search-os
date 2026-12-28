@@ -47,4 +47,5 @@ def get_storage_dir(active_env: EnvName = Depends(get_env)) -> Path:
 async def get_db(active_env: EnvName = Depends(get_env)) -> AsyncGenerator[AsyncSession, None]:
     session_factory = TestSessionLocal if active_env == "test" else ProdSessionLocal
     async with session_factory() as session:
+        session.info["env"] = active_env
         yield session
