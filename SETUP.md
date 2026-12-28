@@ -30,6 +30,54 @@ Twenty CRM credentials are **intentionally NOT hardcoded** in this repository. W
 - Store the URL and key strictly inside **OpenBot's secure credential/secret store** (or ask the user before saving to an untracked local `.env`).
 - Once provided, verify connectivity with a lightweight read-only request using `Authorization: Bearer <TWENTY_CRM_API_KEY>` (e.g. REST `/rest/people?limit=1` or GraphQL health query) and report success or the exact HTTP error to the user.
 
+### First-Time Browser Setup Prompt: Configure Twenty CRM Data Model (UI Only, Not API)
+Twenty CRM's schema (stages and custom fields) is configured through the **web UI** under *Settings → Data Model*, **not** via the REST API. If OpenBot has browser access to the user's logged-in Twenty CRM workspace, ask the user before making schema changes and run this exact prompt:
+
+> **OpenBot Browser Prompt — Twenty CRM Data Model Setup:**
+> "Open the logged-in Twenty CRM workspace in the browser and navigate to **Settings → Data Model**. Configure the following standard objects carefully (keep all existing built-in fields and relations intact; skip any field or stage option that already exists):
+>
+> 1. **Opportunities (`Opportunity` object):**
+>    - Locate the **Stage** (`stage`) SELECT field and ensure these exact stage API values exist (in this order):
+>      - `NEW` — label: *New / Imported*
+>      - `QUALIFIED` — label: *Qualified*
+>      - `PREPARING_RESUME` — label: *Preparing Resume*
+>      - `FILLING_FORM` — label: *Filling Form*
+>      - `SUBMITTED` — label: *Submitted*
+>      - `INTERVIEW` — label: *Assessment / Interview*
+>      - `OFFER` — label: *Offer Letter*
+>      - `ARCHIVED` — label: *Archived / Rejected*
+>    - Confirm the built-in **Company** relation (`company` / `companyId`) is enabled.
+>    - Add the following optional custom fields for full visibility (if missing):
+>      - `Job URL` (Link)
+>      - `Source Portal` (Text)
+>      - `Location` (Text)
+>      - `Salary Range` (Text)
+>      - `Match Score` (Number)
+>      - `Job Search OS ID` (Text)
+>      - `Is Test Record` (Boolean)
+>
+> 2. **Companies (`Company` object):**
+>    - Confirm built-in **Name** (`name`) and **Domain Name** (`domainName`) fields are enabled.
+>    - Confirm built-in relations to **People** and **Opportunities** are enabled.
+>    - Add optional custom fields (if missing):
+>      - `Is Target Company` (Boolean)
+>      - `Job Search OS ID` (Text)
+>
+> 3. **People (`Person` object):**
+>    - Confirm built-in **Name** (`name`), **Job Title** (`jobTitle`), **Emails** (`emails`), **LinkedIn** (`linkedinLink`), and **Company** relation (`company` / `companyId`) are enabled.
+>    - Add optional custom fields (if missing):
+>      - `Role Category` (Select: `hiring_manager`, `recruiter`, `employee`)
+>      - `Outreach Status` (Select: `discovered`, `connection_sent`, `connected`, `messaged`, `replied`)
+>      - `Job Search OS ID` (Text)
+>
+> 4. **Notes (`Note` object):**
+>    - Confirm built-in **Notes** are enabled and linked to **Companies**, **People**, and **Opportunities** via **Note Targets** (`noteTargets`).
+>
+> 5. **API Key Generation (if user hasn't created one yet):**
+>    - Guide the user to **Settings → Developers → API & Webhooks** to generate an API key (pause if a confirmation or secret reveal requires the user). Never store or print the key in git-tracked files.
+>
+> After finishing, report every stage/field added, skipped (already existed), or blocked by permissions/UI."
+
 ---
 
 ## 2. Exact Setup & Lifecycle Commands
