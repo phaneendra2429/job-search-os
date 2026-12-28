@@ -3,7 +3,7 @@
 > **How to run this file in OpenBot:**
 > Tell OpenBot: **"Read `SETUP.md` and execute every step — start the Docker stack, register all 10 local skills, and create all 3 scheduled routines listed below."**
 >
-> Everything below (including routine names, schedules, timezone, and instructions) is **explicitly pre-authorized** by the user so OpenBot can complete setup without pausing unless a host prerequisite is missing.
+> Everything below (including routine names, schedules, timezone, and instructions) is **explicitly pre-authorized** by the user so OpenBot can complete setup without pausing **except** when a host prerequisite is missing or to prompt the user for the **Twenty CRM API credentials** during first-time setup (see Section 1).
 
 ---
 
@@ -18,6 +18,17 @@ Confirm the following on the local machine before running setup commands:
    - Email inbox / SMTP connected in OpenBot (for Email Management & Inbox Monitoring)
 
 If Docker Desktop is not running or a required account sign-in is missing, report the exact blocker clearly to the user.
+
+### First-Time Setup Prompt: Twenty CRM API Connection
+Twenty CRM credentials are **intentionally NOT hardcoded** in this repository. Whenever running **first-time setup** (i.e., Twenty CRM is not yet configured in OpenBot's credentials/secrets), **OpenBot MUST ask the user**:
+1. **Twenty CRM Base API URL** — e.g. `https://api.twenty.com` (cloud) or your self-hosted URL (e.g. `http://localhost:3000`).
+2. **Twenty CRM API Key** — generated from Twenty CRM under *Settings → Developers → API & Webhooks*.
+3. **Skip Option** — confirm if the user prefers to skip Twenty CRM for now and connect it later.
+
+**Security & Storage Rules:**
+- **Never** write the Twenty CRM API key into source code, `SETUP.md`, markdown logs, or any git-tracked file.
+- Store the URL and key strictly inside **OpenBot's secure credential/secret store** (or ask the user before saving to an untracked local `.env`).
+- Once provided, verify connectivity with a lightweight read-only request using `Authorization: Bearer <TWENTY_CRM_API_KEY>` (e.g. REST `/rest/people?limit=1` or GraphQL health query) and report success or the exact HTTP error to the user.
 
 ---
 
@@ -97,4 +108,4 @@ The dashboard cannot wake OpenBot on its own. Create the following **3 OpenBot r
 - **Zero-guessing on forms:** Never guess answers to unknown application questions — always pause and log them to Knowledge Base.
 - **Human-in-the-loop submission:** Never click final Submit on a job application unless `submit_application` was queued by the user clicking **Approve & Submit** in the Portal.
 - **No CAPTCHA bypass:** If a career portal or LinkedIn presents a CAPTCHA or security check, pause the task and notify the user.
-- **Reporting:** After executing this setup file, report: (1) Docker stack health status, (2) all 10 registered skills, (3) all 3 created routines, and (4) any missing host credentials or blockers.
+- **Reporting:** After executing this setup file, report: (1) Docker stack health status, (2) Twenty CRM connection status (`connected` / `skipped` / `pending API key`), (3) all 10 registered skills, (4) all 3 created routines, and (5) any missing host credentials or blockers.
