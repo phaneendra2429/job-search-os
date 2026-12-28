@@ -24,7 +24,8 @@ const STAGE_OPTIONS = [
   { value: "queued", label: "1. Queued" },
   { value: "preparing_docs", label: "1. Preparing Resume" },
   { value: "filling_form", label: "2. Filling the Form" },
-  { value: "needs_answers", label: "2. Needs Answers" },
+  { value: "needs_answers", label: "Blocked / Question" },
+  { value: "blocked", label: "Blocked / Issue (CAPTCHA, etc.)" },
   { value: "awaiting_approval", label: "Awaiting Approval" },
   { value: "submitting", label: "3. Submitting" },
   { value: "submitted", label: "3. Submitted" },
@@ -144,9 +145,31 @@ export function ApplicationsPanel({
 
   const statusVariant = (status: string) => {
     if (["submitted", "interview", "offer"].includes(status)) return "success";
-    if (["needs_answers", "awaiting_approval", "assessment"].includes(status)) return "warning";
+    if (["needs_answers", "blocked", "awaiting_approval", "assessment"].includes(status))
+      return "warning";
     if (status === "rejected") return "danger";
     return "info";
+  };
+
+  const getBlockerTags = (app: ApplicationItem): { label: string; variant: "warning" | "danger" | "info" }[] => {
+    const tags: { label: string; variant: "warning" | "danger" | "info" }[] = [];
+    const notesLower = (app.notes || "").toLowerCase();
+    if (app.status === "needs_answers" || app.pending_questions_count > 0) {
+      tags.push({
+        label: app.pending_questions_count > 0 ? `Question (${app.pending_questions_count})` : "Question",
+        variant: "warning",
+      });
+    }
+    if (notesLower.includes("captcha") || notesLower.includes("bot") || notesLower.includes("verify")) {
+      tags.push({ label: "CAPTCHA", variant: "danger" });
+    }
+    if (notesLower.includes("login") || notesLower.includes("auth") || notesLower.includes("2fa")) {
+      tags.push({ label: "Auth / Login", variant: "danger" });
+    }
+    if (app.status === "blocked" && tags.length === 0) {
+      tags.push({ label: "Blocked Issue", variant: "danger" });
+    }
+    return tags;
   };
 
   const canSubmitOrDeny = (app: ApplicationItem) =>
@@ -169,7 +192,12 @@ export function ApplicationsPanel({
     {
       key: "filling",
       label: "Filling Form",
-      statuses: ["filling_form", "needs_answers"],
+      statuses: ["filling_form"],
+    },
+    {
+      key: "blocked",
+      label: "Blocked / Needs You",
+      statuses: ["needs_answers", "blocked"],
     },
     ...(!settings.auto_apply_without_approval
       ? [
@@ -332,8 +360,8 @@ export function ApplicationsPanel({
         )
       ) : viewMode === "kanban" ? (
         <div
-          className={`grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 ${
-            kanbanColumns.length === 6 ? "xl:grid-cols-6" : "xl:grid-cols-5"
+          className={`grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 ${
+            kanbanColumns.length >= 7 ? "xl:grid-cols-7" : "xl:grid-cols-6"
           }`}
         >
           {kanbanColumns.map((col) => {
@@ -374,11 +402,11 @@ export function ApplicationsPanel({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {app.status === "needs_answers" && (
-                            <Badge variant="warning" className="text-[10px]">
-                              Needs Answers
+                          {getBlockerTags(app).map((tag) => (
+                            <Badge key={tag.label} variant={tag.variant} className="text-[10px]">
+                              {tag.label}
                             </Badge>
-                          )}
+                          ))}
                           {app.status === "assessment" && (
                             <Badge variant="warning" className="text-[10px]">
                               Assessment

@@ -17,6 +17,7 @@ STATUS_TO_CRM_STAGE: dict[str, str] = {
     "preparing_docs": "PREPARING_RESUME",
     "filling_form": "FILLING_FORM",
     "needs_answers": "FILLING_FORM",
+    "blocked": "FILLING_FORM",
     "awaiting_approval": "FILLING_FORM",
     "submitting": "SUBMITTED",
     "submitted": "SUBMITTED",

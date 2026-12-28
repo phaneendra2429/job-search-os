@@ -133,6 +133,7 @@ export function JobBoardPanel({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeJob, setActiveJob] = useState<JobItem | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [overviewScope, setOverviewScope] = useState<"all" | "today">("all");
 
   // Filters & Sort
   const [statusFilter, setStatusFilter] = useState("");
@@ -338,8 +339,71 @@ export function JobBoardPanel({
     );
   };
 
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const scopedJobsForStats =
+    overviewScope === "today"
+      ? jobs.filter((j) => new Date(j.created_at) >= todayStart)
+      : jobs;
+  const totalTrackedCount = scopedJobsForStats.length;
+  const queuedApplicationsCount = scopedJobsForStats.filter(
+    (j) =>
+      j.application_status !== null &&
+      ["queued", "preparing_docs", "filling_form", "needs_answers", "blocked", "awaiting_approval"].includes(
+        j.application_status || ""
+      )
+  ).length;
+
   return (
     <div className="space-y-4">
+      {/* Compact Overview Strip with All Time | Today toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5 shadow-sm">
+        <div className="flex flex-wrap items-center gap-6">
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              Total Tracked
+            </p>
+            <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-foreground">
+              {totalTrackedCount}
+            </p>
+          </div>
+          <div className="h-9 w-px bg-border" />
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              Queued Applications
+            </p>
+            <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-primary">
+              {queuedApplicationsCount}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center rounded-lg border border-border bg-muted/50 p-0.5">
+          <button
+            type="button"
+            onClick={() => setOverviewScope("all")}
+            className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              overviewScope === "all"
+                ? "bg-card text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            All Time
+          </button>
+          <button
+            type="button"
+            onClick={() => setOverviewScope("today")}
+            className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              overviewScope === "today"
+                ? "bg-card text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Today
+          </button>
+        </div>
+      </div>
+
       {/* Single Clean Toolbar: Search on left | Apply Qualified, Filter, Sort, Cards|List, Import URLs on right */}
       <div ref={toolbarRef} className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="relative min-w-[200px] flex-1 max-w-sm">

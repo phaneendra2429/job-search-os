@@ -272,7 +272,7 @@ class PipelineSettingsUpdate(BaseModel):
 class ApplicationStageUpdateRequest(BaseModel):
     status: str = Field(
         ...,
-        pattern="^(queued|preparing_docs|filling_form|needs_answers|awaiting_approval|submitting|submitted|assessment|interview|offer|rejected)$",
+        pattern="^(queued|preparing_docs|filling_form|needs_answers|blocked|awaiting_approval|submitting|submitted|assessment|interview|offer|rejected)$",
     )
     notes: str | None = None
 

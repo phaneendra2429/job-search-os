@@ -16,6 +16,7 @@ APP_STATUS_TO_JOB_STATUS: dict[str, str] = {
     "preparing_docs": "selected",
     "filling_form": "selected",
     "needs_answers": "selected",
+    "blocked": "selected",
     "awaiting_approval": "selected",
     "submitting": "applied",
     "submitted": "applied",
