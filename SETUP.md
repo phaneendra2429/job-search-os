@@ -3,7 +3,7 @@
 > **How to run this file in OpenBot:**
 > Tell OpenBot: **"Read `SETUP.md` and execute every step — start the Docker stack, register all 10 local skills, and create all 3 scheduled routines listed below."**
 >
-> Everything below (including routine names, schedules, timezone, and instructions) is **explicitly pre-authorized** by the user so OpenBot can complete setup without pausing unless a host prerequisite is missing.
+> Everything below (including routine names, schedules, timezone, and instructions) is **explicitly pre-authorized** by the user so OpenBot can complete setup without pausing **except** when a host prerequisite is missing or to prompt the user for the **Twenty CRM API credentials** during first-time setup (see Section 1).
 
 ---
 
@@ -18,6 +18,65 @@ Confirm the following on the local machine before running setup commands:
    - Email inbox / SMTP connected in OpenBot (for Email Management & Inbox Monitoring)
 
 If Docker Desktop is not running or a required account sign-in is missing, report the exact blocker clearly to the user.
+
+### First-Time Setup Prompt: Twenty CRM API Connection
+Twenty CRM credentials are **intentionally NOT hardcoded** in this repository. Whenever running **first-time setup** (i.e., Twenty CRM is not yet configured in OpenBot's credentials/secrets), **OpenBot MUST ask the user**:
+1. **Twenty CRM Base API URL** — e.g. `https://api.twenty.com` (cloud) or your self-hosted URL (e.g. `http://localhost:3000`).
+2. **Twenty CRM API Key** — generated from Twenty CRM under *Settings → Developers → API & Webhooks*.
+3. **Skip Option** — confirm if the user prefers to skip Twenty CRM for now and connect it later.
+
+**Security & Storage Rules:**
+- **Never** write the Twenty CRM API key into source code, `SETUP.md`, markdown logs, or any git-tracked file.
+- Store the URL and key strictly inside **OpenBot's secure credential/secret store** (or ask the user before saving to an untracked local `.env`).
+- Once provided, verify connectivity with a lightweight read-only request using `Authorization: Bearer <TWENTY_CRM_API_KEY>` (e.g. REST `/rest/people?limit=1` or GraphQL health query) and report success or the exact HTTP error to the user.
+
+### First-Time Setup Prompt: Configure Twenty CRM Data Model (via API)
+During first-time setup, once the user provides `TWENTY_CRM_API_URL` and `TWENTY_CRM_API_KEY`, configure the Twenty CRM schema via its **Metadata API** (keep all existing built-in fields and relations intact; skip any field or stage option that already exists):
+
+> **OpenBot Prompt — Twenty CRM Data Model Setup (API):**
+> "Using the user's `TWENTY_CRM_API_URL` and `TWENTY_CRM_API_KEY` from OpenBot's secret store (never hardcoded or written to git-tracked files), inspect the existing Twenty CRM schema via the Metadata API and apply the following changes (skipping any stage option or field that already exists):
+>
+> 1. **Opportunities (`Opportunity` object):**
+>    - Locate the **Stage** (`stage`) SELECT field and ensure these exact stage API values exist (in this order):
+>      - `NEW` — label: *New / Imported*
+>      - `QUALIFIED` — label: *Qualified*
+>      - `PREPARING_RESUME` — label: *Preparing Resume*
+>      - `FILLING_FORM` — label: *Filling Form*
+>      - `SUBMITTED` — label: *Submitted*
+>      - `INTERVIEW` — label: *Assessment / Interview*
+>      - `OFFER` — label: *Offer Letter*
+>      - `ARCHIVED` — label: *Archived / Rejected*
+>    - Confirm the built-in **Company** relation (`company` / `companyId`) is enabled.
+>    - Add the following optional custom fields for full visibility (if missing):
+>      - `Job URL` (Link)
+>      - `Source Portal` (Text)
+>      - `Location` (Text)
+>      - `Salary Range` (Text)
+>      - `Match Score` (Number)
+>      - `Job Search OS ID` (Text)
+>      - `Is Test Record` (Boolean)
+>
+> 2. **Companies (`Company` object):**
+>    - Confirm built-in **Name** (`name`) and **Domain Name** (`domainName`) fields are enabled.
+>    - Confirm built-in relations to **People** and **Opportunities** are enabled.
+>    - Add optional custom fields (if missing):
+>      - `Is Target Company` (Boolean)
+>      - `Job Search OS ID` (Text)
+>
+> 3. **People (`Person` object):**
+>    - Confirm built-in **Name** (`name`), **Job Title** (`jobTitle`), **Emails** (`emails`), **LinkedIn** (`linkedinLink`), and **Company** relation (`company` / `companyId`) are enabled.
+>    - Add optional custom fields (if missing):
+>      - `Role Category` (Select: `hiring_manager`, `recruiter`, `employee`)
+>      - `Outreach Status` (Select: `discovered`, `connection_sent`, `connected`, `messaged`, `replied`)
+>      - `Job Search OS ID` (Text)
+>
+> 4. **Notes (`Note` object):**
+>    - Confirm built-in **Notes** are enabled and linked to **Companies**, **People**, and **Opportunities** via **Note Targets** (`noteTargets`).
+>
+> 5. **API Key Generation (if user hasn't created one yet):**
+>    - Guide the user to **Settings → Developers → API & Webhooks** to generate an API key (never store or print the key in git-tracked files).
+>
+> After finishing, report every stage/field added, skipped (already existed), or failed."
 
 ---
 
@@ -75,7 +134,7 @@ The dashboard cannot wake OpenBot on its own. Create the following **3 OpenBot r
 - **Schedule:** Every 15 minutes (`*/15 * * * *`)
 - **Timezone:** `America/Los_Angeles`
 - **Exact Instruction:**
-  > Check `GET http://127.0.0.1:8000/health`. If healthy, loop calling `POST http://127.0.0.1:8000/api/tasks/claim` with `worker_id: "openbot-routine-worker"` and `skills: ["job-processing", "job-evaluation", "resume-building", "cover-letter", "application", "contact-discovery"]` until HTTP `204` (queue empty). For each claimed task, execute the matching skill in `openbot/skills/` strictly following its guardrails: delete verified 404/expired jobs via `POST /api/jobs/{id}/not-found`, never fabricate resume experience, pause on any unknown form question via `POST /api/applications/{id}/unknown-questions`, pause before final submission via `POST /api/applications/{id}/ready-for-approval`, and enforce `discovery_limits` and `discovery_instructions` during contact discovery.
+  > Check `GET http://127.0.0.1:8000/health`. If healthy, loop calling `POST http://127.0.0.1:8000/api/tasks/claim` with `worker_id: "openbot-routine-worker"` and `skills: ["job-processing", "job-evaluation", "resume-building", "cover-letter", "application", "contact-discovery"]` until HTTP `204` (queue empty). For each claimed task, execute the matching skill in `openbot/skills/` strictly following its guardrails: delete verified 404/expired jobs via `POST /api/jobs/{id}/not-found`, never fabricate resume experience, pause on any unknown form question via `POST /api/applications/{id}/unknown-questions`, pause before final submission via `POST /api/applications/{id}/ready-for-approval`, and enforce `discovery_limits` and `discovery_instructions` during contact discovery. **Finally, run the deterministic Twenty CRM sync worker** (no LLM calls, passing secrets solely as process env vars from OpenBot's secret store): `TWENTY_CRM_API_URL=<from secret> TWENTY_CRM_API_KEY=<from secret> JOBSEARCH_ENV=prod python openbot/client/crm_sync_worker.py`.
 
 ### Routine 2 — `Job Search OS: Inbox Monitor`
 - **Schedule:** Every 2 hours from 08:00 to 20:00 daily (`0 8-20/2 * * *`)
@@ -97,4 +156,4 @@ The dashboard cannot wake OpenBot on its own. Create the following **3 OpenBot r
 - **Zero-guessing on forms:** Never guess answers to unknown application questions — always pause and log them to Knowledge Base.
 - **Human-in-the-loop submission:** Never click final Submit on a job application unless `submit_application` was queued by the user clicking **Approve & Submit** in the Portal.
 - **No CAPTCHA bypass:** If a career portal or LinkedIn presents a CAPTCHA or security check, pause the task and notify the user.
-- **Reporting:** After executing this setup file, report: (1) Docker stack health status, (2) all 10 registered skills, (3) all 3 created routines, and (4) any missing host credentials or blockers.
+- **Reporting:** After executing this setup file, report: (1) Docker stack health status, (2) Twenty CRM connection status (`connected` / `skipped` / `pending API key`), (3) all 10 registered skills, (4) all 3 created routines, and (5) any missing host credentials or blockers.

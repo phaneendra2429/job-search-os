@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Cpu, RotateCcw, Unlock } from "lucide-react";
+import { Cpu, Database, RefreshCw, RotateCcw, Unlock } from "lucide-react";
 import { api, AgentTask } from "@/lib/api";
 import { useApp } from "@/components/providers/AppProviders";
 import { Badge, Button, Card, EmptyState, Skeleton } from "@/components/ui/primitives";
@@ -19,14 +19,27 @@ const TASK_TABS = [
 export default function AgentTasksPage() {
   const { toast } = useApp();
   const [tasks, setTasks] = useState<AgentTask[]>([]);
+  const [crmStatus, setCrmStatus] = useState<{
+    companies: { total: number; synced: number; unsynced: number };
+    jobs: { total: number; synced: number; unsynced: number };
+    applications: { total: number; synced: number; unsynced: number };
+    contacts: { total: number; synced: number; unsynced: number };
+    pending_tasks: number;
+    failed_tasks: number;
+  } | null>(null);
+  const [syncingCrm, setSyncingCrm] = useState(false);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("");
   const [activeTask, setActiveTask] = useState<AgentTask | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const data = await api.listTasks(statusFilter || undefined);
+      const [data, crm] = await Promise.all([
+        api.listTasks(statusFilter || undefined),
+        api.getCRMStatus().catch(() => null),
+      ]);
       setTasks(data);
+      if (crm) setCrmStatus(crm);
       setActiveTask((prev) => (prev ? data.find((t) => t.id === prev.id) || prev : null));
     } catch {
       // backend offline
@@ -34,6 +47,19 @@ export default function AgentTasksPage() {
       setLoading(false);
     }
   }, [statusFilter]);
+
+  const handleSyncAllCrm = async () => {
+    setSyncingCrm(true);
+    try {
+      const res = await api.syncAllToCRM();
+      toast(`Queued ${res.queued} record(s) for Twenty CRM sync`, {
+        description: `Companies: ${res.companies} · Jobs: ${res.jobs} · Apps: ${res.applications} · Contacts: ${res.contacts}`,
+      });
+      await load();
+    } finally {
+      setSyncingCrm(false);
+    }
+  };
 
   useEffect(() => {
     load();
@@ -102,6 +128,61 @@ export default function AgentTasksPage() {
           </Button>
         </div>
       </div>
+
+      {/* Compact Twenty CRM Sync Status Card */}
+      {crmStatus && (
+        <Card className="flex flex-wrap items-center justify-between gap-4 p-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-primary/30 bg-primary/10 text-primary">
+              <Database className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">
+                Twenty CRM Sync Status
+              </h3>
+              <div className="mt-1 flex flex-wrap gap-3 font-mono text-[11px] tabular-nums text-muted-foreground">
+                <span>
+                  Companies:{" "}
+                  <strong className="text-foreground">
+                    {crmStatus.companies.synced}/{crmStatus.companies.total}
+                  </strong>
+                </span>
+                <span>
+                  Jobs:{" "}
+                  <strong className="text-foreground">
+                    {crmStatus.jobs.synced}/{crmStatus.jobs.total}
+                  </strong>
+                </span>
+                <span>
+                  Contacts:{" "}
+                  <strong className="text-foreground">
+                    {crmStatus.contacts.synced}/{crmStatus.contacts.total}
+                  </strong>
+                </span>
+                <span>
+                  Pending:{" "}
+                  <strong className="text-amber-500">{crmStatus.pending_tasks}</strong>
+                </span>
+                {crmStatus.failed_tasks > 0 && (
+                  <span>
+                    Failed:{" "}
+                    <strong className="text-rose-500">{crmStatus.failed_tasks}</strong>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={syncingCrm}
+            onClick={handleSyncAllCrm}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            {syncingCrm ? "Queueing..." : "Sync All Missing to CRM"}
+          </Button>
+        </Card>
+      )}
 
       <div className="flex flex-wrap gap-1.5">
         {TASK_TABS.map((tab) => (

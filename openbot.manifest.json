@@ -18,7 +18,8 @@
     "start": "python scripts/jobsearch.py start",
     "stop": "python scripts/jobsearch.py stop",
     "status": "python scripts/jobsearch.py status",
-    "logs": "python scripts/jobsearch.py logs"
+    "logs": "python scripts/jobsearch.py logs",
+    "crm_sync_worker": "python openbot/client/crm_sync_worker.py"
   },
   "skills": [
     {

@@ -49,9 +49,19 @@ export interface JobItem {
   salary_range: string | null;
   jd_text: string | null;
   status: string;
+  application_id?: string | null;
+  application_status?: string | null;
+  effective_status?: string | null;
   match_score: number | null;
   evaluation_json: JobEvaluation;
+  twenty_crm_id?: string | null;
+  crm_synced_at?: string | null;
   created_at: string;
+}
+
+export interface PipelineSettings {
+  auto_apply_without_approval: boolean;
+  min_qualified_percent: number;
 }
 
 export interface JobListParams {
@@ -98,6 +108,8 @@ export interface ApplicationItem {
   documents: DocumentItem[];
   pending_questions_count: number;
   submitted_at: string | null;
+  twenty_crm_id?: string | null;
+  crm_synced_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -127,6 +139,8 @@ export interface ContactItem {
   linkedin_url: string | null;
   email: string | null;
   outreach_status: string;
+  twenty_crm_id?: string | null;
+  crm_synced_at?: string | null;
   messages: OutreachMessageItem[];
   active_enrollment?: {
     enrollment_id: string;
@@ -376,8 +390,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ job_ids }),
     }),
+  applyQualified: () =>
+    apiFetch<{ queued_applications: number; archived_count: number; threshold: number }>(
+      "/api/jobs/apply-qualified",
+      { method: "POST" }
+    ),
   listApplications: (status?: string) =>
     apiFetch<ApplicationItem[]>(`/api/applications${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  getPipelineSettings: () => apiFetch<PipelineSettings>("/api/applications/settings"),
+  updatePipelineSettings: (settings: PipelineSettings) =>
+    apiFetch<PipelineSettings>("/api/applications/settings", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    }),
+  updateApplicationStage: (id: string, status: string, notes?: string) =>
+    apiFetch<ApplicationItem>(`/api/applications/${id}/stage`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, notes }),
+    }),
   approveApplication: (id: string) =>
     apiFetch<ApplicationItem>(`/api/applications/${id}/approve`, { method: "POST" }),
   denyApplication: (id: string, reason = "Denied by user in Portal") =>
@@ -559,4 +589,21 @@ export const api = {
     apiFetch<{ task_id: string; status: string }>("/api/campaigns/sync-connections/trigger", {
       method: "POST",
     }),
+  getCRMStatus: () =>
+    apiFetch<{
+      companies: { total: number; synced: number; unsynced: number };
+      jobs: { total: number; synced: number; unsynced: number };
+      applications: { total: number; synced: number; unsynced: number };
+      contacts: { total: number; synced: number; unsynced: number };
+      pending_tasks: number;
+      failed_tasks: number;
+    }>("/api/crm/status"),
+  syncAllToCRM: () =>
+    apiFetch<{
+      queued: number;
+      companies: number;
+      jobs: number;
+      applications: number;
+      contacts: number;
+    }>("/api/crm/sync-all", { method: "POST" }),
 };

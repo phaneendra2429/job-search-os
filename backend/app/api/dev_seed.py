@@ -35,6 +35,7 @@ from app.services.document_renderer import (
     render_resume_docx,
     render_resume_pdf,
 )
+from app.services.status_sync import sync_job_status_from_application
 from app.services.seed_loader import seed_initial_data
 from app.services.url_dedup import normalize_question
 
@@ -317,9 +318,11 @@ async def seed_sample_data(
                 app_row.resume_doc_id = pdf_doc.id
 
             app_map[comp_name] = app_row
+            await sync_job_status_from_application(db, app_row)
             created["applications"] += 1
         else:
             app_map[comp_name] = existing_app
+            await sync_job_status_from_application(db, existing_app)
 
     # Pending Unknown Question for Databricks
     q_raw = "What is your earliest available start date for this role?"

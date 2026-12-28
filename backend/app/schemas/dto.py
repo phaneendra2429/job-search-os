@@ -34,8 +34,13 @@ class JobRead(BaseModel):
     salary_range: str | None = None
     jd_text: str | None = None
     status: str
+    application_id: uuid.UUID | None = None
+    application_status: str | None = None
+    effective_status: str | None = None
     match_score: int | None = None
     evaluation_json: dict[str, Any] = Field(default_factory=dict)
+    twenty_crm_id: str | None = None
+    crm_synced_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -259,6 +264,19 @@ class ApplicationDenyRequest(BaseModel):
     reason: str = "Denied by user in Portal"
 
 
+class PipelineSettingsUpdate(BaseModel):
+    auto_apply_without_approval: bool = False
+    min_qualified_percent: int = Field(default=70, ge=0, le=100)
+
+
+class ApplicationStageUpdateRequest(BaseModel):
+    status: str = Field(
+        ...,
+        pattern="^(queued|preparing_docs|filling_form|needs_answers|blocked|awaiting_approval|submitting|submitted|assessment|interview|offer|rejected)$",
+    )
+    notes: str | None = None
+
+
 class ApplicationDetailRead(BaseModel):
     id: uuid.UUID
     job_id: uuid.UUID
@@ -274,6 +292,8 @@ class ApplicationDetailRead(BaseModel):
     documents: list[DocumentRead] = Field(default_factory=list)
     pending_questions_count: int = 0
     submitted_at: datetime | None = None
+    twenty_crm_id: str | None = None
+    crm_synced_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -344,6 +364,8 @@ class ContactRead(BaseModel):
     linkedin_url: str | None = None
     email: str | None = None
     outreach_status: str
+    twenty_crm_id: str | None = None
+    crm_synced_at: datetime | None = None
     created_at: datetime
 
 
@@ -492,3 +514,10 @@ class DashboardOverviewResponse(BaseModel):
     pending_tasks: int
     running_tasks: int
     failed_tasks: int
+
+
+class CRMSyncCompleteRequest(BaseModel):
+    entity_type: str = Field(..., pattern="^(company|job|application|contact|note)$")
+    entity_id: uuid.UUID | None = None
+    twenty_crm_id: str | None = None
+    task_id: uuid.UUID | None = None

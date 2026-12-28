@@ -391,3 +391,25 @@ class JobSearchAPIClient:
                 "task_id": task_id,
             },
         )
+
+    def get_crm_status(self) -> dict[str, Any]:
+        return self._request("GET", "/api/crm/status")
+
+    def complete_crm_sync(
+        self,
+        entity_type: str,
+        *,
+        entity_id: str | None = None,
+        twenty_crm_id: str | None = None,
+        task_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/crm/sync-complete",
+            {
+                "entity_type": entity_type,
+                "entity_id": entity_id,
+                "twenty_crm_id": twenty_crm_id,
+                "task_id": task_id,
+            },
+        )
