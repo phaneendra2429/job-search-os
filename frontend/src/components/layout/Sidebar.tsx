@@ -22,7 +22,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard, badgeKey: null },
   {
     href: "/jobs",
-    label: "Jobs & Applications",
+    label: "Jobs & Pipeline",
     icon: Briefcase,
     badgeKey: "awaiting_approval" as const,
     badgeTone: "amber",

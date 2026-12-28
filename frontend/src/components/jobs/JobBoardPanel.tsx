@@ -349,15 +349,27 @@ export function JobBoardPanel({
   const queuedApplicationsCount = scopedJobsForStats.filter(
     (j) =>
       j.application_status !== null &&
-      ["queued", "preparing_docs", "filling_form", "needs_answers", "blocked", "awaiting_approval"].includes(
+      ["queued", "preparing_docs", "filling_form", "submitting"].includes(
         j.application_status || ""
       )
+  ).length;
+  const needsYouCount = scopedJobsForStats.filter(
+    (j) =>
+      j.application_status !== null &&
+      ["needs_answers", "blocked", "awaiting_approval"].includes(
+        j.application_status || ""
+      )
+  ).length;
+  const assessmentInterviewCount = scopedJobsForStats.filter(
+    (j) =>
+      j.application_status !== null &&
+      ["assessment", "interview"].includes(j.application_status || "")
   ).length;
 
   return (
     <div className="space-y-4">
       {/* Compact Overview Strip with All Time | Today toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-3.5 shadow-sm">
         <div className="flex flex-wrap items-center gap-6">
           <div>
             <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -370,10 +382,28 @@ export function JobBoardPanel({
           <div className="h-9 w-px bg-border" />
           <div>
             <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-              Queued Applications
+              Queued
             </p>
             <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-primary">
               {queuedApplicationsCount}
+            </p>
+          </div>
+          <div className="h-9 w-px bg-border" />
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              Needs You
+            </p>
+            <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-amber-500">
+              {needsYouCount}
+            </p>
+          </div>
+          <div className="h-9 w-px bg-border" />
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              Assessments / Interviews
+            </p>
+            <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-emerald-500">
+              {assessmentInterviewCount}
             </p>
           </div>
         </div>

@@ -23,7 +23,7 @@ function JobsHubContent() {
     <div className="space-y-5">
       <div>
         <h2 className="text-2xl font-semibold tracking-tight text-foreground">
-          Jobs &amp; Applications
+          Jobs &amp; Pipeline
         </h2>
         <p className="mt-0.5 text-sm text-muted-foreground">
           Import and score opportunities, toggle between cards and list views, and track every stage through Offer Letter.
@@ -54,7 +54,7 @@ function JobsHubContent() {
           }`}
         >
           <Send className="h-3.5 w-3.5" />
-          Applications
+          Pipeline
         </button>
       </div>
 
